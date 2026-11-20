@@ -14,7 +14,7 @@ Run Spec Loop from a directory containing `.spec-loop.toml`. Start with [starter
 
 ## Configuration
 
-The default backend is built-in OpenAI. Set non-empty `agent.model` and configure ChatGPT authorization before use. Select Pi explicitly with `agent.backend = "pi"`; Pi uses its own model and resources. Built-in authentication works, but built-in agent execution remains incomplete.
+The default backend is built-in OpenAI. Set non-empty `agent.model` and configure ChatGPT authorization before use. Select Pi explicitly with `agent.backend = "pi"`; Pi uses its own model and resources.
 
 Optional per-stage model and thinking settings override global values. Thinking levels are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`; built-in maps `off` to `none` and other values directly to reasoning effort.
 
