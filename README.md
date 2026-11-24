@@ -12,6 +12,53 @@ make check
 
 Run Spec Loop from a directory containing `.spec-loop.toml`. Start with [starter profile](examples/profiles/starter.toml). Profiles use strict TOML schema version 3; version 1 and 2 profiles require manual migration. Unknown fields and invalid values fail validation.
 
+## Workflow
+
+```mermaid
+flowchart TD
+    start([Start]) --> preflight[Load profile; validate options and required resources]
+    preflight --> select[Select eligible spec]
+    select --> dryRun{Dry run?}
+    dryRun -->|Yes| inspect[Print resolved work]
+    inspect --> done([Exit])
+    dryRun -->|No| planMode{Plan-only mode?}
+
+    planMode -->|Yes| planExists{Continue and plan exists?}
+    planExists -->|Yes| nextPlan
+    planExists -->|No| authorPlan[Author or revise plan]
+    authorPlan --> planReady{Plan ready and file exists?}
+    planReady -->|No| authorPlan
+    planReady -->|Yes| planReview[Independently review plan]
+    planReview --> planFindings{Actionable findings?}
+    planFindings -->|Yes| authorPlan
+    planFindings -->|No| planContinue{--continue enabled?}
+    nextPlan[Select next eligible spec missing plan] --> planFound{Spec found?}
+    planContinue -->|Yes| nextPlan
+    planContinue -->|No| done
+    planFound -->|Yes| authorPlan
+    planFound -->|No| done
+
+    planMode -->|No| resume{Review-resume mode?}
+    resume -->|Yes| checks[Run configured checks]
+    resume -->|No| implement[Implement selected spec]
+    implement --> implReady{Ready for review?}
+    implReady -->|No| implement
+    implReady -->|Yes| checks
+    checks --> checksPass{All checks pass?}
+    checksPass -->|No| implement
+    checksPass -->|Yes| reviewer[Independently review implementation]
+    reviewer --> findings{Actionable findings?}
+    findings -->|Yes| implement
+    findings -->|No| archive[Archive spec if configured]
+    archive --> successActions[Run on_review_success actions]
+    successActions --> finishActions[Run on_finish actions]
+    finishActions --> continue{--continue enabled?}
+    continue -->|Yes| nextSpec[Select next eligible spec]
+    nextSpec -->|Found| implement
+    nextSpec -->|None| done
+    continue -->|No| done
+```
+
 ## Configuration
 
 The default backend is built-in OpenAI. Set non-empty `agent.model` and configure ChatGPT authorization before use. Select Pi explicitly with `agent.backend = "pi"`; Pi uses its own model and resources.
