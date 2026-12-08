@@ -678,8 +678,11 @@ fn authorization_details(
         CsrfToken::new_random,
         Nonce::new_random,
     );
+    // `authorize_url` adds `openid` automatically when a nonce is requested.
     for scope in AUTHORIZATION_SCOPES {
-        request = request.add_scope(Scope::new((*scope).to_owned()));
+        if *scope != "openid" {
+            request = request.add_scope(Scope::new((*scope).to_owned()));
+        }
     }
     request = request
         .add_extra_param("resource", "https://api.openai.com/v1")

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use openidconnect::{AuthorizationCode, RedirectUrl};
 use url::Url;
 
-use super::Registration;
+use super::{ISSUER, Registration};
 use crate::error::{Result, SpecLoopError, io_error};
 
 pub(super) const CALLBACK_PATH: &str = "/auth/callback";
@@ -328,6 +328,12 @@ fn parse_callback_parameters(callback_url: &Url) -> Result<Callback> {
     let error = query.remove("error");
     // OpenAI may echo granted scopes; the token response remains authoritative.
     let _callback_scope = query.remove("scope");
+    // Validate an optional RFC 9207 issuer to prevent authorization-server mix-up.
+    if query.remove("iss").is_some_and(|issuer| issuer != ISSUER) {
+        return Err(SpecLoopError::Config(
+            "OAuth callback issuer does not match OpenAI authorization service".to_owned(),
+        ));
+    }
     if !query.is_empty() || code.is_some() == error.is_some() {
         return Err(SpecLoopError::Config(
             "OAuth callback parameters are invalid".to_owned(),

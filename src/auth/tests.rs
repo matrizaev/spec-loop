@@ -1009,19 +1009,18 @@ fn new_registration_authorization_requests_documented_scopes_and_hints() {
     );
     let scope =
         authorization_parameter(&parameters, "scope").expect("requested authorization scopes");
-    for required_scope in [
-        "openid",
-        "profile",
-        "email",
-        "offline_access",
-        "resource.invoke",
-        DIRECT_SCOPE,
-    ] {
-        assert!(
-            scope.contains(required_scope),
-            "missing scope {required_scope}"
-        );
-    }
+    assert_eq!(
+        scope.split_whitespace().collect::<Vec<_>>(),
+        [
+            "openid",
+            "profile",
+            "email",
+            "offline_access",
+            "resource.invoke",
+            DIRECT_SCOPE,
+        ],
+        "authorization request must include each required scope exactly once"
+    );
 }
 
 #[test]
@@ -1779,7 +1778,7 @@ fn callback_parser_extracts_code_without_logging_it() {
         let mut stream = std::net::TcpStream::connect(address).expect("connect callback");
         std::io::Write::write_all(
                 &mut stream,
-                b"GET /auth/callback?state=expected&code=private-code&client_id=issued&scope=chatgpt.tokens.use.direct+email+offline_access+openid+profile+resource.invoke HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                b"GET /auth/callback?state=expected&code=private-code&client_id=issued&scope=chatgpt.tokens.use.direct+email+offline_access+openid+profile+resource.invoke&iss=https%3A%2F%2Fauth.openai.com HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
             )
             .expect("send callback");
     });
@@ -1822,10 +1821,11 @@ fn callback_cancellation_interrupts_incomplete_headers_promptly() {
 }
 
 #[test]
-fn callback_parser_rejects_duplicate_parameters_and_request_body() {
+fn callback_parser_rejects_duplicate_parameters_body_and_untrusted_issuer() {
     for request in [
             b"GET /auth/callback?state=a&state=b&code=c HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nbody".as_slice(),
             b"GET /auth/callback?state=a&code=c HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 4\r\n\r\n".as_slice(),
+            b"GET /auth/callback?state=a&code=c&iss=https%3A%2F%2Fattacker.invalid HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".as_slice(),
         ] {
             let listener = TcpListener::bind("127.0.0.1:0").expect("bind callback fixture");
             let address = listener.local_addr().expect("callback address");
