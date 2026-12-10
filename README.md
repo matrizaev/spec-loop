@@ -14,50 +14,55 @@ Run Spec Loop from a directory containing `.spec-loop.toml`. Start with [starter
 
 ## Workflow
 
+A bare `spec-loop` invocation is autonomous. It discovers eligible specs, uses each existing plan as the approved implementation input, and authors plus independently reviews only missing plans before implementing, checking, reviewing, and completing each spec. After each successful completion it rediscovers the queue using the configured order; IDs completed in this run are not selected again, even when archival is disabled. An empty initial or subsequent queue is a successful no-op.
+
 ```mermaid
 flowchart TD
-    start([Start]) --> preflight[Load profile; validate options and required resources]
-    preflight --> select[Select eligible spec]
-    select --> dryRun{Dry run?}
-    dryRun -->|Yes| inspect[Print resolved work]
-    inspect --> done([Exit])
-    dryRun -->|No| planMode{Plan-only mode?}
+    start([Start]) --> preflight[Load profile; validate options and resources]
+    preflight --> mode{Explicit --plan, --review, or --spec?}
 
-    planMode -->|Yes| planExists{Continue and plan exists?}
-    planExists -->|Yes| nextPlan
-    planExists -->|No| authorPlan[Author or revise plan]
-    authorPlan --> planReady{Plan ready and file exists?}
-    planReady -->|No| authorPlan
-    planReady -->|Yes| planReview[Independently review plan]
-    planReview --> planFindings{Actionable findings?}
-    planFindings -->|Yes| authorPlan
-    planFindings -->|No| planContinue{--continue enabled?}
-    nextPlan[Select next eligible spec missing plan] --> planFound{Spec found?}
-    planContinue -->|Yes| nextPlan
-    planContinue -->|No| done
-    planFound -->|Yes| authorPlan
-    planFound -->|No| done
+    mode -->|No: autonomous default| dry{--dry-run?}
+    dry -->|Yes| snapshot[Discover one point-in-time queue snapshot; validate every entry]
+    snapshot --> report[Report each spec, plan, archive, checks, actions, and position]
+    report --> done([Exit without agents, commands, or mutation])
+    dry -->|No| select[Select next eligible spec]
+    select --> found{Spec found?}
+    found -->|No| empty[Report no eligible specs; succeed]
+    empty --> done
+    found -->|Yes| hasPlan{Existing plan?}
+    hasPlan -->|Yes| implement[Implement with existing plan]
+    hasPlan -->|No| author[Author and independently review missing plan]
+    author --> planReady{Plan approved and on disk?}
+    planReady -->|No| author
+    planReady -->|Yes| implement
+    implement --> checks[Run configured checks]
+    checks --> review[Review implementation; repair as configured]
+    review --> approved{Approved?}
+    approved -->|No| implement
+    approved -->|Yes| complete[Archive and run configured completion actions]
+    complete --> rediscover[Record completed ID and rediscover live queue]
+    rediscover --> select
 
-    planMode -->|No| resume{Review-resume mode?}
-    resume -->|Yes| checks[Run configured checks]
-    resume -->|No| implement[Implement selected spec]
-    implement --> implReady{Ready for review?}
-    implReady -->|No| implement
-    implReady -->|Yes| checks
-    checks --> checksPass{All checks pass?}
-    checksPass -->|No| implement
-    checksPass -->|Yes| reviewer[Independently review implementation]
-    reviewer --> findings{Actionable findings?}
-    findings -->|Yes| implement
-    findings -->|No| archive[Archive spec if configured]
-    archive --> successActions[Run on_review_success actions]
-    successActions --> finishActions[Run on_finish actions]
-    finishActions --> continue{--continue enabled?}
-    continue -->|Yes| nextSpec[Select next eligible spec]
-    nextSpec -->|Found| implement
-    nextSpec -->|None| done
-    continue -->|No| done
+    mode -->|--plan --spec ID| planOnly[Author/review plan only; never implement]
+    planOnly --> done
+    mode -->|--review --spec ID| reviewFirst[Require existing plan; run checks and review first]
+    reviewFirst --> reviewApproved{Review result?}
+    reviewApproved -->|Findings need repair| repair[Repair using existing implementation workflow]
+    repair --> reviewFirst
+    reviewApproved -->|Approved, no --continue| done
+    reviewApproved -->|Approved, with --continue| later[Continue with normal lifecycle for later specs]
+    later --> select
+    mode -->|--spec ID| oneSpec[Use normal plan-if-missing implementation lifecycle]
+    oneSpec --> oneComplete{--continue?}
+    oneComplete -->|No| done
+    oneComplete -->|Yes| select
 ```
+
+Use `--spec ID` to start the normal implementation lifecycle at one eligible spec. It uses an existing plan or creates and independently approves a missing plan. Without `--continue`, only that spec is processed; with `--continue`, successful completion continues through later eligible specs. `--continue` is redundant for the bare autonomous default. An existing plan is treated as approved and is not revised automatically.
+
+`--plan --spec ID` is the explicit plan-only/revision operation; it does not start implementation. `--review --spec ID` requires an existing plan and starts with checks and review rather than implementation; if findings need repair, the existing repair workflow may invoke implementation. With `--review --spec ID --continue`, only the initial entry is review-first; later specs use the normal existing-plan-or-create-missing-plan implementation lifecycle.
+
+Bare `--dry-run` validates and reports the currently eligible queue as a point-in-time snapshot, including each plan action/path, archive state, checks/actions, and continuation position. It does not invoke agents or configured commands, mutate files, or reserve specs. `--spec ID --dry-run` is scoped to the selected spec.
 
 ## Configuration
 

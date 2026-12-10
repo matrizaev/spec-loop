@@ -57,6 +57,7 @@ struct AgentRequest<'a> {
     implementation_summary: Option<&'a str>,
 }
 
+#[derive(Clone)]
 struct CandidateFiles {
     plan_path: PathBuf,
     has_plan: bool,
@@ -113,7 +114,11 @@ fn run_at(
     run_dir_observer: Option<&mut Option<PathBuf>>,
 ) -> Result<Option<PathBuf>> {
     cli.validate()?;
-    let prepared = prepare_run(cli, root)?;
+    let Some(prepared) = prepare_run(cli, root)? else {
+        Output::new(cli.color_mode(), cli.verbose())
+            .stdout("[PASS] No eligible specifications are available.\n")?;
+        return Ok(None);
+    };
     if cli.is_dry_run() {
         print_dry_run(
             cli,
@@ -175,6 +180,7 @@ fn run_at(
         ImplementationEntry::Implement
     };
     loop {
+        prepare_selected_spec(&mut context, &candidate, &mut files)?;
         execution::run_implementation_workflow(
             &mut context,
             &candidate,
@@ -184,18 +190,20 @@ fn run_at(
         )?;
         entry = ImplementationEntry::Implement;
         completed.insert(candidate.id.clone());
-        if !cli.continue_requested() {
+        if !cli.continues_after_completion() {
             break;
         }
         let Some(next) = discovery::select_spec(&root, &profile, None, &completed)? else {
             context
                 .output
-                .stdout("[PASS] No further eligible specifications.\n")?;
+                .stdout("[PASS] No further eligible specifications are available.\n")?;
             break;
         };
-        files = prepare_candidate_files(&root, &profile, &next, false)?;
+        files = prepare_candidate_files(&root, &profile, &next, WorkflowMode::Implement)?;
+        validate_check_executables(&root, &profile, &next, &files.plan_path)?;
         validate_action_executables(&root, &profile, &next, &files)?;
-        context.integrity = InputIntegrity::capture(&root, &next.path, &files.plan_path, false)?;
+        context.integrity =
+            InputIntegrity::capture(&root, &next.path, &files.plan_path, !files.has_plan)?;
         candidate = next;
     }
     context.output.stdout(&format!(
@@ -205,15 +213,49 @@ fn run_at(
     Ok(Some(run_dir.root.clone()))
 }
 
+fn prepare_selected_spec(
+    context: &mut WorkflowContext<'_>,
+    candidate: &SpecCandidate,
+    files: &mut CandidateFiles,
+) -> Result<()> {
+    context.role_calls.clear();
+    context
+        .output
+        .stage(&format!("Stage: process spec {}", candidate.id))?;
+    if files.has_plan {
+        return Ok(());
+    }
+    context.output.stage(&format!(
+        "Stage: author and review implementation plan for spec {}",
+        candidate.id
+    ))?;
+    execution::run_plan_loop(context, candidate, &files.plan_path)?;
+    context.integrity.verify(context.root)?;
+    context.output.stdout(&format!(
+        "[PASS] Plan approved for spec {}.\n",
+        candidate.id
+    ))?;
+    context.integrity =
+        InputIntegrity::capture(context.root, &candidate.path, &files.plan_path, false)?;
+    files.has_plan = true;
+    Ok(())
+}
+
+struct PreparedDryRunCandidate {
+    candidate: SpecCandidate,
+    files: CandidateFiles,
+}
+
 struct PreparedRun {
     root: PathBuf,
     profile: Profile,
     candidate: SpecCandidate,
     files: CandidateFiles,
     integrity: InputIntegrity,
+    dry_run_queue: Option<Vec<PreparedDryRunCandidate>>,
 }
 
-fn prepare_run(cli: &Cli, root: PathBuf) -> Result<PreparedRun> {
+fn prepare_run(cli: &Cli, root: PathBuf) -> Result<Option<PreparedRun>> {
     let profile_path = root.join(".spec-loop.toml");
     if !profile_path.is_file() {
         return Err(SpecLoopError::Config(format!(
@@ -223,50 +265,75 @@ fn prepare_run(cli: &Cli, root: PathBuf) -> Result<PreparedRun> {
     }
     let profile = Profile::load(&profile_path)?;
     validate_resources(&root, &profile)?;
-    let candidate = discovery::select_spec(&root, &profile, cli.spec.as_deref(), &BTreeSet::new())?
-        .ok_or_else(|| SpecLoopError::Workflow("no eligible specification found".to_owned()))?;
-    let files = prepare_candidate_files(
-        &root,
-        &profile,
-        &candidate,
-        cli.workflow_mode()? == WorkflowMode::Plan,
-    )?;
-    validate_check_executables(&root, &profile, &candidate, &files.plan_path)?;
-    if cli.workflow_mode()? != WorkflowMode::Plan {
-        validate_action_executables(&root, &profile, &candidate, &files)?;
-    }
+    let mode = cli.workflow_mode()?;
+    let dry_run_queue = if cli.is_autonomous() && cli.is_dry_run() {
+        let mut prepared = Vec::new();
+        for candidate in discovery::discover_specs(&root, &profile)? {
+            let files = prepare_candidate_files(&root, &profile, &candidate, mode)?;
+            validate_check_executables(&root, &profile, &candidate, &files.plan_path)?;
+            validate_action_executables(&root, &profile, &candidate, &files)?;
+            prepared.push(PreparedDryRunCandidate { candidate, files });
+        }
+        Some(prepared)
+    } else {
+        None
+    };
+    let (candidate, files) = if let Some(queue) = &dry_run_queue {
+        let Some(first) = queue.first() else {
+            return Ok(None);
+        };
+        (first.candidate.clone(), first.files.clone())
+    } else {
+        let Some(candidate) =
+            discovery::select_spec(&root, &profile, cli.spec.as_deref(), &BTreeSet::new())?
+        else {
+            return Ok(None);
+        };
+        let files = prepare_candidate_files(&root, &profile, &candidate, mode)?;
+        validate_check_executables(&root, &profile, &candidate, &files.plan_path)?;
+        if mode != WorkflowMode::Plan {
+            validate_action_executables(&root, &profile, &candidate, &files)?;
+        }
+        (candidate, files)
+    };
+    let plan_author_may_update = match mode {
+        WorkflowMode::Plan => !(cli.continue_requested() && files.has_plan),
+        WorkflowMode::Implement => !files.has_plan,
+        WorkflowMode::Review => false,
+    };
     let integrity = InputIntegrity::capture(
         &root,
         &candidate.path,
         &files.plan_path,
-        cli.workflow_mode()? == WorkflowMode::Plan && !(cli.continue_requested() && files.has_plan),
+        plan_author_may_update,
     )?;
-    Ok(PreparedRun {
+    Ok(Some(PreparedRun {
         root,
         profile,
         candidate,
         files,
         integrity,
-    })
+        dry_run_queue,
+    }))
 }
 
 fn prepare_candidate_files(
     root: &Path,
     profile: &Profile,
     candidate: &SpecCandidate,
-    plan_mode: bool,
+    mode: WorkflowMode,
 ) -> Result<CandidateFiles> {
     let spec_absolute = root.join(&candidate.path);
     let plan_path = prompts::plan_path(root, profile, &candidate.id, &spec_absolute)?;
     let has_plan = plan_exists(root, &plan_path)?;
-    if !plan_mode && !has_plan {
+    if mode == WorkflowMode::Review && !has_plan {
         return Err(SpecLoopError::Config(format!(
             "required plan is missing: {}; run `spec-loop --spec {} --plan`",
             plan_path.display(),
             candidate.id
         )));
     }
-    let archive_path = if plan_mode {
+    let archive_path = if mode == WorkflowMode::Plan {
         None
     } else {
         archive_destination(root, profile, candidate)?
@@ -438,6 +505,9 @@ fn archive_destination(
 }
 
 fn print_dry_run(cli: &Cli, prepared: &PreparedRun, output: &Output) -> Result<()> {
+    if let Some(queue) = &prepared.dry_run_queue {
+        return print_autonomous_dry_run(prepared, queue, output);
+    }
     output.stage("Dry run — resolved work")?;
     output.stdout(&format!(
         "Project root: {}\nProfile: {}\nSpec: {} ({})\nMode: {}\nReview-context argv: {:?}\nReview-context working directory: {}\nPlan: {}\n",
@@ -500,6 +570,94 @@ fn print_dry_run(cli: &Cli, prepared: &PreparedRun, output: &Output) -> Result<(
         }
     }
     output.stdout(&format!("Maximum calls per role: {} (0 means unlimited)\n[PASS] Dry run: no agents, checks, or actions invoked.\n", prepared.profile.completion.max_passes))?;
+    Ok(())
+}
+
+fn print_autonomous_dry_run(
+    prepared: &PreparedRun,
+    queue: &[PreparedDryRunCandidate],
+    output: &Output,
+) -> Result<()> {
+    output.stage("Dry run — autonomous queue snapshot")?;
+    output.stdout(&format!(
+        "Project root: {}\nProfile: {}\nMode: implementation\nReview-context argv: {:?}\nReview-context working directory: {}\n",
+        prepared.root.display(),
+        prepared.root.join(".spec-loop.toml").display(),
+        prepared.profile.review.context.argv,
+        prepared.root.display()
+    ))?;
+    for (index, item) in queue.iter().enumerate() {
+        let position = index + 1;
+        let plan_action = if item.files.has_plan {
+            "exists; use the approved plan (skip PlanAuthor and PlanReview)"
+        } else {
+            "missing; run PlanAuthor and independent PlanReview"
+        };
+        output.stdout(&format!(
+            "\nQueue position: {position} of {}\nSpec: {}\nSource: {}\nPlan: {} ({plan_action})\n",
+            queue.len(),
+            item.candidate.id,
+            item.candidate.path.display(),
+            item.files.plan_path.display()
+        ))?;
+        if let Some(path) = &item.files.archive_path {
+            output.stdout(&format!("Archive destination: {}\n", path.display()))?;
+        } else {
+            output.stdout("Archive destination: disabled\n")?;
+        }
+
+        if prepared.profile.checks.is_empty() {
+            output.stdout("Checks: none configured\n")?;
+        }
+        for check in &prepared.profile.checks {
+            let argv = expand_argv(
+                &check.argv,
+                &item.candidate.id,
+                &item.candidate.path,
+                &item.files.plan_path,
+            );
+            output.stdout(&format!(
+                "Check {:?}: argv={argv:?}, cwd={}, timeout={}\n",
+                check.name,
+                prepared.root.display(),
+                timeout_description(check.timeout_seconds)
+            ))?;
+        }
+        for (label, actions) in [
+            (
+                "on_review_success",
+                &prepared.profile.actions.on_review_success,
+            ),
+            ("on_finish", &prepared.profile.actions.on_finish),
+        ] {
+            if actions.is_empty() {
+                output.stdout(&format!("Actions {label}: none configured\n"))?;
+            }
+            for action in actions {
+                let spec_path = item
+                    .files
+                    .archive_path
+                    .as_deref()
+                    .unwrap_or(&item.candidate.path);
+                let argv = expand_argv(
+                    &action.argv,
+                    &item.candidate.id,
+                    spec_path,
+                    &item.files.plan_path,
+                );
+                output.stdout(&format!(
+                    "Action {label} {:?}: argv={argv:?}, cwd={}, timeout={}\n",
+                    action.name,
+                    prepared.root.display(),
+                    timeout_description(action.timeout_seconds)
+                ))?;
+            }
+        }
+    }
+    output.stdout(&format!(
+        "\nMaximum calls per role: {} (0 means unlimited)\n[PASS] Dry run: no agents, checks, or actions invoked. This point-in-time queue snapshot does not reserve specifications.\n",
+        prepared.profile.completion.max_passes
+    ))?;
     Ok(())
 }
 

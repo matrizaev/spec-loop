@@ -1,3 +1,6 @@
+# Bare `spec-loop` is autonomous: use an existing plan or author/review a missing one, then implement and continue; this is CLI behavior, not a profile field.
+# `--spec ID` is one spec unless `--continue`; `--plan --spec ID` is plan-only and `--review --spec ID` requires an existing plan.
+
 # Example completion status update. This profile assumes GNU sed (`sed -i`).
 # Create specs/implemented before running with archival enabled.
 # Final actions stage all workspace changes, then commit; configure Git identity.

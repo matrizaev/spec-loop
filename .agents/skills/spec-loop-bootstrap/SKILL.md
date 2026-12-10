@@ -157,8 +157,11 @@ Apply the schema as follows:
 - Adjust `id_regex` to match existing spec paths and names. Keep archived specs
   outside `active_globs`, unless the repository deliberately includes them.
 - Make the plan path relative and include `{spec_id}`.
-- Implementation and review modes require the configured plan file to exist.
-  Author it first with `--plan`; dry-run does not create it.
+- Bare autonomous and implementation (`--spec ID`) workflows use an existing
+  plan as approved, or author and independently review a missing plan before
+  implementation. `--plan --spec ID` is the explicit plan-only/revision mode.
+  `--review --spec ID` is review-first and requires an existing plan; it never
+  creates one. Dry-run does not create plans.
 - Configure the repository's canonical check command. Split its executable
   and arguments into separate `argv` entries; positive `timeout_seconds` is
   optional. Check names must be unique.
@@ -198,21 +201,19 @@ versioned.
 1. Run the repository's configured checks directly.
 2. Confirm the CLI is available with `spec-loop --help`. If a target repository
    builds its own Spec Loop checkout instead, use that validated executable.
-3. If the selected spec has no plan yet, validate the profile from the root
-   with planning dry-run:
+3. Validate the autonomous default from the root with a queue-wide dry-run:
 
    ```sh
-   spec-loop --spec ID --plan --dry-run
+   spec-loop --dry-run
    ```
 
-   Substitute an actual eligible spec ID. This validates selection and
-   configuration without invoking an agent or writing the plan.
-4. If the selected spec already has a plan, also run the normal implementation
-   profile dry-run:
-
-   ```sh
-   spec-loop --spec ID --dry-run
-   ```
+   This reports and validates a point-in-time snapshot of every currently
+   eligible spec, its resolved plan/archive paths, and configured checks and
+   actions without invoking agents or commands or writing files.
+4. To inspect one selected spec instead, use `spec-loop --spec ID --dry-run`.
+   For plan-only validation, use `spec-loop --plan --spec ID --dry-run`.
+   Substitute an actual eligible spec ID. These selected modes validate only
+   that spec and do not create or revise its plan.
 
 5. Inspect all errors. Fix invalid TOML, missing named captures, unresolved
    prompt paths, invalid argv, missing commands, or mismatched spec naming

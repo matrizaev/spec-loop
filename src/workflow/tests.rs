@@ -698,6 +698,36 @@ fn renewed_blockers_are_audited_and_attempt_limits_preserve_prior_effects() {
 }
 
 #[cfg(unix)]
+struct InterruptOnLaterSpecBackend {
+    inner: FakeBuiltinBackend,
+}
+
+#[cfg(unix)]
+impl AgentBackend for InterruptOnLaterSpecBackend {
+    fn invoke(
+        &self,
+        root: &Path,
+        profile: &Profile,
+        prompt: &str,
+        role: PromptRole,
+        cancelled: &Arc<std::sync::atomic::AtomicBool>,
+        invocation: crate::backend::AgentInvocation<'_>,
+    ) -> Result<AgentRun> {
+        if role == PromptRole::Implementation && prompt.contains("Selected spec path: specs/002.md")
+        {
+            self.inner
+                .observed
+                .lock()
+                .expect("record interrupted later-spec invocation")
+                .push((role, prompt.to_owned()));
+            return Err(SpecLoopError::Interrupted);
+        }
+        self.inner
+            .invoke(root, profile, prompt, role, cancelled, invocation)
+    }
+}
+
+#[cfg(unix)]
 struct InterruptingAuditBackend {
     inner: FakeBuiltinBackend,
 }
@@ -724,6 +754,56 @@ impl AgentBackend for InterruptingAuditBackend {
         self.inner
             .invoke(root, profile, prompt, role, cancelled, invocation)
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupted_autonomous_workflow_does_not_select_later_spec() {
+    let (_temporary, root) = builtin_workflow_fixture();
+    fs::write(root.join("specs/002.md"), "# Second specification\n").expect("write second spec");
+    fs::write(root.join(".spec-loop/plans/002.md"), "# Second plan\n").expect("write second plan");
+    let cli = crate::cli::Cli::try_parse_from(["spec-loop"]).expect("bare autonomous CLI");
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let backend = InterruptOnLaterSpecBackend {
+        inner: FakeBuiltinBackend {
+            responses: Mutex::new(
+                [
+                    blocker_response(
+                        PromptRole::Implementation,
+                        json!({"status":"ready_for_review","summary":"Completed first spec."}),
+                    ),
+                    blocker_response(
+                        PromptRole::Review,
+                        json!({"status":"no_issues","findings":[]}),
+                    ),
+                ]
+                .into(),
+            ),
+            observed: Arc::clone(&observed),
+        },
+    };
+    let mut logs = None;
+
+    let error = run_at(
+        &cli,
+        root.clone(),
+        Some(Box::new(backend)),
+        false,
+        Some(&mut logs),
+    )
+    .expect_err("interrupting second spec must stop autonomous run");
+
+    assert!(matches!(error, SpecLoopError::Interrupted));
+    let calls = observed.lock().expect("observed backend invocations");
+    assert_eq!(calls.len(), 3);
+    assert!(calls[0].1.contains("Selected spec path: specs/001.md"));
+    assert!(calls[1].1.contains("Selected spec path: specs/001.md"));
+    assert!(calls[2].1.contains("Selected spec path: specs/002.md"));
+    drop(calls);
+    assert!(root.join("specs/001.md").is_file());
+    assert!(root.join("specs/002.md").is_file());
+    assert!(!root.join("archive/001.md").exists());
+    fs::remove_dir_all(logs.expect("autonomous run logs")).expect("remove interruption logs");
 }
 
 #[cfg(unix)]
@@ -1715,7 +1795,9 @@ fn exercise_native_context(backend: &str, origin: PromptRole, interrupt_audit: b
         vec!["spec-loop", "--spec", "001"]
     })
     .expect("cli");
-    let prepared = super::prepare_run(&cli, root.clone()).expect("prepare workflow");
+    let prepared = super::prepare_run(&cli, root.clone())
+        .expect("prepare workflow")
+        .expect("selected fixture spec");
     let run_dir = crate::run_dir::RunDir::create(&root).expect("run logs");
     let auditor = if planning {
         PromptRole::PlanAudit

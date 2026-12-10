@@ -10,8 +10,8 @@ mod tests;
 #[command(
     name = "spec-loop",
     version,
-    about = "Implement repository specs through a guarded agent loop",
-    long_about = "Run from a project root containing `.spec-loop.toml`. The profile controls specification discovery, agent selection, checks, and optional lifecycle actions.",
+    about = "Autonomously plan and implement the eligible specification queue",
+    long_about = "Run from a project root containing `.spec-loop.toml`. By default, discover eligible specs and process the queue: use each existing plan as approved, or author and independently review a missing plan before implementation, checks, review, and completion. Rediscover after each completion; bare `--continue` is redundant. `--spec ID` starts the same existing-plan-or-create-missing-plan implementation lifecycle at that spec and processes only it unless `--continue` is given. `--plan --spec ID` is plan-only and may revise a plan. `--review --spec ID` begins with checks and review, requires an existing plan, and uses normal repair behavior if findings need implementation changes; with `--continue`, later specs use the normal plan-if-needed implementation lifecycle. Bare `--dry-run` validates and reports a point-in-time queue snapshot without agents, commands, or mutation; explicit `--spec ID --dry-run` reports only that selected spec. The profile controls discovery, agent selection, checks, and optional lifecycle actions.",
     after_help = "Agent tools and configured commands run with your user's permissions and are not sandboxed. Use external sandboxing tools for isolation."
 )]
 pub struct Cli {
@@ -19,7 +19,7 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Option<CliCommand>,
 
-    /// Select one eligible specification identifier.
+    /// Start with one eligible spec; process only it unless `--continue` is set.
     #[arg(long, value_name = "ID")]
     pub spec: Option<String>,
 
@@ -43,25 +43,25 @@ pub struct Cli {
 
 #[derive(Args, Clone, Debug, Default)]
 struct ModeOptions {
-    /// Run checks and review against current workspace without implementation first.
+    /// Start `--spec ID` with checks/review (plan required); later continued specs use normal lifecycle.
     #[arg(long, conflicts_with = "plan")]
     review: bool,
 
-    /// Author and review a plan only.
+    /// Author/review a plan for `--spec ID` only; does not implement.
     #[arg(long, conflicts_with = "review")]
     plan: bool,
 }
 
 #[derive(Args, Clone, Debug, Default)]
 struct ExecutionOptions {
-    /// Print resolved work without invoking agents or commands.
+    /// Print resolved work without agents, commands, or mutation; bare mode reports the queue.
     #[arg(long)]
     dry_run: bool,
 }
 
 #[derive(Args, Clone, Debug, Default)]
 struct CompletionOptions {
-    /// Continue to later eligible specifications after this one completes.
+    /// Continue explicit workflows to later specs; the bare default already continues.
     #[arg(long = "continue")]
     continue_run: bool,
 }
@@ -170,6 +170,16 @@ impl Cli {
 
     pub const fn continue_requested(&self) -> bool {
         self.completion.continue_run
+    }
+
+    /// Whether the invocation uses the autonomous default lifecycle.
+    pub const fn is_autonomous(&self) -> bool {
+        self.command.is_none() && self.spec.is_none() && !self.mode.review && !self.mode.plan
+    }
+
+    /// Whether successful completion should select another eligible spec.
+    pub const fn continues_after_completion(&self) -> bool {
+        self.is_autonomous() || self.continue_requested()
     }
 
     pub const fn verbose(&self) -> bool {

@@ -35,6 +35,7 @@ pub(super) fn run_plan_workflow(
     mut completed: BTreeSet<String>,
 ) -> Result<()> {
     loop {
+        context.role_calls.clear();
         if cli.continue_requested() && files.has_plan {
             context.integrity.verify(context.root)?;
             context.output.stdout(&format!(
@@ -60,7 +61,12 @@ pub(super) fn run_plan_workflow(
                 .stdout("[PASS] No further specifications need plans.\n")?;
             return Ok(());
         };
-        let next_files = prepare_candidate_files(context.root, context.profile, &next, true)?;
+        let next_files = prepare_candidate_files(
+            context.root,
+            context.profile,
+            &next,
+            crate::cli::WorkflowMode::Plan,
+        )?;
         context.integrity = InputIntegrity::capture(
             context.root,
             &next.path,
@@ -72,7 +78,7 @@ pub(super) fn run_plan_workflow(
     }
 }
 
-fn run_plan_loop(
+pub(super) fn run_plan_loop(
     context: &mut WorkflowContext<'_>,
     candidate: &SpecCandidate,
     plan_path: &Path,
@@ -646,7 +652,8 @@ fn archive_spec(
         )
     })?;
     context.output.stdout(&format!(
-        "[PASS] Archived spec: {} -> {}\n",
+        "[PASS] Archived spec {}: {} -> {}\n",
+        candidate.id,
         candidate.path.display(),
         destination.display()
     ))?;
@@ -663,7 +670,7 @@ fn run_actions(
     for action in actions {
         verify_action_integrity(context, integrity_policy)?;
         let argv = expand_argv(&action.argv, &candidate.id, &candidate.path, plan_path);
-        let action_result = run_action(context, action, &argv);
+        let action_result = run_action(context, action, candidate, &argv);
         let integrity_result = verify_action_integrity(context, integrity_policy);
         combine_action_and_integrity_results(action_result, integrity_result)?;
     }
@@ -698,11 +705,13 @@ fn combine_action_and_integrity_results(
 fn run_action(
     context: &mut WorkflowContext<'_>,
     action: &ActionConfig,
+    candidate: &SpecCandidate,
     argv: &[String],
 ) -> Result<()> {
     context.output.stage(&format!(
-        "Action {:?}\nCommand argv: {argv:?}\nWorking directory: {}",
+        "Stage: action {:?} (spec {})\nCommand argv: {argv:?}\nWorking directory: {}",
         action.name,
+        candidate.id,
         context.root.display()
     ))?;
     let CommandReport {
@@ -720,9 +729,10 @@ fn run_action(
         action.timeout_seconds,
     )?;
     context.output.stdout(&format!(
-        "[{}] Action {:?}: {}\n  Log: {}\n{}",
+        "[{}] Action {:?} for spec {}: {}\n  Log: {}\n{}",
         if success { "PASS" } else { "FAIL" },
         action.name,
+        candidate.id,
         if success { "completed" } else { "failed" },
         log_path.display(),
         display_output_excerpt(&stdout, &stderr)
@@ -732,8 +742,9 @@ fn run_action(
     }
     if !success {
         return Err(SpecLoopError::Workflow(format!(
-            "action {:?} failed with {status}{}; prior effects preserved; log: {}",
+            "action {:?} for spec {} failed with {status}{}; prior effects preserved; log: {}",
             action.name,
+            candidate.id,
             termination.map_or_else(String::new, |value| match value {
                 ProcessTermination::TimedOut => " (timed out)".to_owned(),
                 ProcessTermination::Interrupted => " (interrupted)".to_owned(),
@@ -780,9 +791,10 @@ fn run_check(
     plan_path: &Path,
     check: &CheckConfig,
 ) -> Result<(bool, String, String)> {
-    context
-        .output
-        .stage(&format!("Stage: check {}", check.name))?;
+    context.output.stage(&format!(
+        "Stage: check {} (spec {})",
+        check.name, candidate.id
+    ))?;
     let argv = expand_argv(&check.argv, &candidate.id, &candidate.path, plan_path);
     context.output.metadata(&format!(
         "Command argv: {argv:?}\nWorking directory: {}",
@@ -797,9 +809,10 @@ fn run_check(
         log_path,
     } = run_logged_command(context, "Check", &check.name, &argv, check.timeout_seconds)?;
     context.output.stdout(&format!(
-        "[{}] Check {}: {}\n  Log: {}\n",
+        "[{}] Check {} for spec {}: {}\n  Log: {}\n",
         if success { "PASS" } else { "FAIL" },
         check.name,
+        candidate.id,
         if success { "passed" } else { "failed" },
         log_path.display()
     ))?;
@@ -807,8 +820,9 @@ fn run_check(
         return Err(SpecLoopError::Interrupted);
     }
     let summary_prefix = format!(
-        "Check: {}\nCommand argv: {argv:?}\nStatus: {status}{}\nLog: {}\n",
+        "Check {} for spec {}\nCommand argv: {argv:?}\nStatus: {status}{}\nLog: {}\n",
         check.name,
+        candidate.id,
         termination.map_or_else(String::new, |value| match value {
             ProcessTermination::TimedOut => " (timed out)".to_owned(),
             ProcessTermination::Interrupted => " (interrupted)".to_owned(),

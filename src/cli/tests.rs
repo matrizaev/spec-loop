@@ -22,11 +22,59 @@ fn workflow_output_options_parse_and_are_rejected_for_auth() {
 #[test]
 fn top_level_help_is_concise_and_keeps_security_warning() {
     let help = Cli::command().render_long_help().to_string();
+    let summary = Cli::command().render_help().to_string();
 
     assert!(help.len() < 3_000, "{help}");
+    assert!(
+        summary.contains("Autonomously plan and implement"),
+        "{summary}"
+    );
     assert!(help.contains("Use external sandboxing tools"), "{help}");
+    for guidance in [
+        "existing plan as approved",
+        "independently review a missing plan",
+        "same existing-plan-or-create-missing-plan implementation lifecycle",
+        "bare `--continue` is redundant",
+        "plan-only",
+        "requires an existing plan",
+        "normal repair behavior",
+        "later specs use the normal plan-if-needed",
+        "point-in-time queue snapshot",
+    ] {
+        assert!(help.contains(guidance), "missing {guidance:?} in {help}");
+    }
     assert!(!help.contains("1,048,576"), "{help}");
     assert!(!help.contains("Built-in usage reports"), "{help}");
+}
+
+#[test]
+fn argument_free_implementation_is_autonomous_but_explicit_modes_are_not() {
+    let bare = Cli::try_parse_from(["spec-loop"]).expect("bare CLI");
+    assert!(bare.is_autonomous());
+    assert!(bare.continues_after_completion());
+
+    let compatibility =
+        Cli::try_parse_from(["spec-loop", "--continue"]).expect("autonomous compatibility CLI");
+    assert!(compatibility.is_autonomous());
+    assert!(compatibility.continues_after_completion());
+    for presentation_args in [
+        vec!["spec-loop", "--dry-run"],
+        vec!["spec-loop", "--verbose"],
+        vec!["spec-loop", "--color", "always"],
+        vec!["spec-loop", "--continue", "--dry-run", "--verbose"],
+    ] {
+        let parsed = Cli::try_parse_from(presentation_args).expect("presentation options parse");
+        assert!(parsed.is_autonomous());
+        assert!(parsed.continues_after_completion());
+    }
+
+    let explicit = Cli::try_parse_from(["spec-loop", "--spec", "001"]).expect("explicit spec CLI");
+    assert!(!explicit.is_autonomous());
+    assert!(!explicit.continues_after_completion());
+
+    let plan = Cli::try_parse_from(["spec-loop", "--plan", "--spec", "001"]).expect("plan CLI");
+    assert!(!plan.is_autonomous());
+    assert!(!plan.continues_after_completion());
 }
 
 #[test]
