@@ -80,7 +80,7 @@ impl Fixture {
             "^specs/(?P<id>[0-9]+)\\.md$"
         };
         let mut profile = format!(
-            "schema_version = 3\n\n[specs]\nactive_globs = [\"specs/*.md\"]\nid_regex = {:?}\nordering = \"numeric\"\nselection = \"next\"\n\n[plan]\npath_template = \".spec-loop/plans/{{spec_id}}.md\"\n\n[review.context]\nargv = [{:?}, \"--inspect\"]\n\n[agent]\nbackend = \"pi\"\nexecutable = {:?}\n\n[completion]\nmax_passes = 2\n\n[[checks]]\nname = \"first\"\nargv = [{:?}]\n\n[[checks]]\nname = \"second\"\nargv = [{:?}]\n\n[[actions.on_review_success]]\nname = \"record reviewed spec\"\nargv = [{:?}, \"{{spec_path}}\", \"{{plan_path}}\", \"{{spec_id}}\", \"argument with spaces\"]\n\n[[actions.on_finish]]\nname = \"record finished spec\"\nargv = [{:?}, \"{{spec_path}}\", \"{{plan_path}}\", \"{{spec_id}}\", \"argument with spaces\"]\n",
+            "schema_version = 3\n\n[specs]\nactive_globs = [\"specs/*.md\"]\nid_regex = {:?}\nordering = \"numeric\"\nselection = \"next\"\n\n[plan]\npath_template = \".spec-loop/plans/{{spec_id}}.md\"\nmax_passes = 2\n\n[review.context]\nargv = [{:?}, \"--inspect\"]\n\n[agent]\nbackend = \"pi\"\nexecutable = {:?}\n\n[implementation]\nmax_passes = 2\n\n[[checks]]\nname = \"first\"\nargv = [{:?}]\n\n[[checks]]\nname = \"second\"\nargv = [{:?}]\n\n[[actions.on_review_success]]\nname = \"record reviewed spec\"\nargv = [{:?}, \"{{spec_path}}\", \"{{plan_path}}\", \"{{spec_id}}\", \"argument with spaces\"]\n\n[[actions.on_finish]]\nname = \"record finished spec\"\nargv = [{:?}, \"{{spec_path}}\", \"{{plan_path}}\", \"{{spec_id}}\", \"argument with spaces\"]\n",
             active_regex,
             review_context.to_string_lossy(),
             fake_pi.to_string_lossy(),
@@ -883,7 +883,9 @@ fn dry_run_reports_actions_without_invoking_agents_or_commands() {
     assert!(stdout.contains("Action on_review_success"));
     assert!(stdout.contains("Action on_finish"));
     assert!(stdout.contains("archive/001.md"));
-    assert!(stdout.contains("Maximum calls per role: 2"));
+    assert!(stdout.contains("Maximum calls per plan role: 2 (0 means unlimited)"));
+    assert!(stdout.contains("Maximum calls per implementation role: 2 (0 means unlimited)"));
+    assert!(!stdout.contains("Maximum calls per role"));
     assert!(!fixture.agent_events.exists());
     assert!(!fixture.events.exists());
     assert!(!fixture.root.join("generated.txt").exists());
@@ -1431,7 +1433,7 @@ fn malformed_retry_exhaustion_and_context_role_blocks_fail_closed() {
     let malformed = Fixture::new(false, false);
     let output = malformed.run_with_env(&["--spec", "001"], &[("MODE", "malformed-review-always")]);
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("completion.max_passes limit"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("implementation.max_passes limit"));
     assert_eq!(count_lines(&malformed.agent_events, "review:"), 2);
     let events = fs::read_to_string(&malformed.events).expect("check events");
     assert!(!events.contains("review-success|") && !events.contains("finish|"));

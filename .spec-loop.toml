@@ -25,7 +25,10 @@ context_window_tokens = 1_050_000
 thinking = "xhigh"
 max_tool_calls = 500
 
-[completion]
+[plan]
+max_passes = 0
+
+[implementation]
 max_passes = 0
 
 [archive]

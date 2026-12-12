@@ -74,7 +74,7 @@ fn autonomous_failures_stop_before_later_spec() {
     let review_failure = review_fixture.run_with_env(&[], &[("MODE", "review-issues-always")]);
     assert!(!review_failure.status.success());
     assert!(
-        String::from_utf8_lossy(&review_failure.stderr).contains("completion.max_passes limit")
+        String::from_utf8_lossy(&review_failure.stderr).contains("implementation.max_passes limit")
     );
     assert!(!String::from_utf8_lossy(&review_failure.stdout).contains("Stage: process spec 002"));
     assert_eq!(count_lines(&review_fixture.agent_events, "review:"), 3);

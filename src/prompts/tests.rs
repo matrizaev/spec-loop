@@ -171,6 +171,55 @@ fn finding_audits_receive_skeptical_proportionate_correction_contract() {
         );
         assert!(prompt.contains("Only supported findings marked required are sent for repair"));
         assert!(prompt.contains("Do not reject a proven, in-scope defect because its smallest correct fix is difficult or substantial"));
+        assert!(prompt.contains(super::FINDING_AUDIT_CONTRACT));
+        if role == PromptRole::PlanAudit {
+            assert!(prompt.contains(super::PLAN_FINDING_AUDIT_CONTRACT));
+            for guidance in [
+                "plan finding actionability bar",
+                "A reproducible probe establishes facts, not that the scenario is in scope",
+                "The plan's own description of its input domain does not make a finding required",
+                "`required` only when an existing caller produces those values or the spec or repository instructions require them",
+                "Required plan content is defined by the plan handoff contract, not by the selected spec",
+                "every cross-cutting rule from the spec or repository instructions that applies in more than one place, recorded in `## Invariants`",
+                "the search procedure and its results, the complete list of places, the completeness check, and the slice mapping",
+                "Mark a supported finding that such content is missing `required`, even when the plan already follows the rule elsewhere and even though the spec does not mention the plan's headings",
+                "Mark a plan finding `required` only when it meets the finding anchoring bar",
+                "Classify a factually true finding as `supported` and `not_required` when it depends on out-of-domain inputs",
+                "when it concerns plan-added machinery without an anchored violation",
+                "or when it asks for robustness beyond the spec",
+                "state in the rationale whether a simpler compliant design removes the defect",
+            ] {
+                assert!(
+                    prompt.contains(guidance),
+                    "missing PlanAudit guidance: {guidance}"
+                );
+            }
+            assert!(prompt.contains("state the general rule it instantiates in the rationale"));
+            assert!(prompt.contains("Do not add, remove, or rewrite findings."));
+        } else {
+            assert!(!prompt.contains(super::PLAN_FINDING_AUDIT_CONTRACT));
+            for guidance in [
+                "plan finding actionability bar",
+                "A reproducible probe establishes facts, not that the scenario is in scope",
+                "The plan's own description of its input domain does not make a finding required",
+                "`required` only when an existing caller produces those values or the spec or repository instructions require them",
+                "Required plan content is defined by the plan handoff contract, not by the selected spec",
+                "every cross-cutting rule from the spec or repository instructions that applies in more than one place, recorded in `## Invariants`",
+                "the search procedure and its results, the complete list of places, the completeness check, and the slice mapping",
+                "Mark a supported finding that such content is missing `required`, even when the plan already follows the rule elsewhere and even though the spec does not mention the plan's headings",
+                "Mark a plan finding `required` only when it meets the finding anchoring bar",
+                "Classify a factually true finding as `supported` and `not_required` when it depends on out-of-domain inputs",
+                "when it concerns plan-added machinery without an anchored violation",
+                "or when it asks for robustness beyond the spec",
+                "state in the rationale whether a simpler compliant design removes the defect",
+                "state the general rule it instantiates in the rationale",
+            ] {
+                assert!(
+                    !prompt.contains(guidance),
+                    "unexpected PlanAudit guidance: {guidance}"
+                );
+            }
+        }
     }
 }
 
@@ -213,7 +262,56 @@ fn plan_roles_require_research_complete_executable_handoffs() {
             "do not invent extra slices or split work into incomplete placeholder behavior"
         )
     );
-    assert!(author.contains("not a required plan format or schema"));
+    assert!(author.contains(
+        "exact level-2 Markdown heading on a standalone line outside fenced code blocks"
+    ));
+    assert!(author.contains("at least one `### ` slice under `## Slices`"));
+    assert!(
+        author.contains("If no rule other than the input domain applies in more than one place")
+    );
+    assert!(author.contains("`## Invariants` must always include the input-domain invariant"));
+    assert!(
+        author.contains(
+            "the inputs, types, value ranges, callers, and trust level the design serves"
+        )
+    );
+    assert!(author.contains(
+        "the evidence for that domain (spec text, repository instructions, existing types and signatures, existing callers, and documentation)"
+    ));
+    assert!(author.contains("Derive the domain from that evidence, not for convenience"));
+    assert!(
+        author.contains(
+            "include everything the spec or repository instructions require to be handled"
+        )
+    );
+    assert!(author.contains("explicit exclusions of out-of-domain inputs"));
+    assert!(author.contains("Include untrusted, adversarial, or malformed input only when the spec or repository instructions say so or existing code exposes the operation to such input"));
+    assert!(author.contains("For each invariant other than the input domain, state the rule"));
+    assert!(author.contains("Keep the domain as narrow as that evidence allows"));
+    assert!(author.contains("not every value the language or an untyped signature accepts"));
+    assert!(author.contains("Exclude extreme values, such as huge integers, deeply nested structures, or values that trigger a conversion, recursion, or size limit, unless an existing caller produces them or the spec or repository instructions require them"));
+    assert!(author.contains(
+        "narrow the domain and record the reason instead of adding handling for those values"
+    ));
+    assert!(author.contains("choose the simplest design that satisfies every spec requirement and repository instruction for the declared input domain"));
+    assert!(author.contains("Do not add defensive machinery for out-of-domain inputs"));
+    assert!(author.contains("simplify or remove machinery before adding more"));
+    assert!(author.contains("first check whether a simpler compliant design removes the problem"));
+    assert!(author.contains("state that explicitly and give the reason"));
+    assert!(
+        author
+            .contains("the exact read-only search commands or procedure used and observed results")
+    );
+    assert!(author.contains("complete list of every place where it applies"));
+    assert!(author.contains("a completeness check that implementers and reviewers can rerun"));
+    assert!(author.contains("which slices cover each place"));
+    assert!(author.contains("must be complete in the plan itself"));
+    assert!(author.contains("identify the general rule it shows is broken from the selected spec, repository instructions, or an existing invariant"));
+    assert!(author.contains("search the plan and relevant repository sources"));
+    assert!(author.contains("fix every place that violates the rule in the same repair"));
+    assert!(author.contains("unsupported or not required must not drive plan changes"));
+    assert!(!author.contains("Apply only findings passed as actionable by the audit."));
+    assert!(author.contains("not a substitute for the required headings or minimum slice"));
     assert!(author.contains("Research belongs to the PlanAuthor"));
     assert!(author.contains("never return `blocked` because research"));
     assert!(author.contains("Only a genuinely unavailable external input, access, or approval"));
@@ -222,6 +320,64 @@ fn plan_roles_require_research_complete_executable_handoffs() {
     let reviewer = build(PromptRole::PlanReview);
     assert!(reviewer.contains("complete, evidence-backed implementation handoff"));
     assert!(reviewer.contains("Use `blocked` instead of approving"));
+    assert!(
+        reviewer
+            .contains("that meet the finding anchoring bar in the implementation handoff contract")
+    );
+    assert!(
+        reviewer.contains("Check every acceptance criterion, every slice, and every invariant")
+    );
+    assert!(reviewer.contains("if `## Invariants` or `## Slices` is missing"));
+    assert!(
+        reviewer.contains("if the Invariants section is empty or lacks the input-domain invariant")
+    );
+    assert!(reviewer.contains("not a standalone line outside fenced code blocks"));
+    assert!(reviewer.contains("`## Slices` has no level-3 `### ` slice"));
+    assert!(
+        reviewer
+            .contains("Finding anchoring bar: report a finding only when it shows at least one of")
+    );
+    assert!(reviewer.contains("for inputs within the plan's declared input domain"));
+    assert!(reviewer.contains("the plan leaves a consequential decision unmade"));
+    assert!(reviewer.contains("probes with constructed objects are not such evidence"));
+    assert!(reviewer.contains("nor is a domain narrower than the language allows"));
+    assert!(reviewer.contains("behavior that depends on extreme values"));
+    assert!(reviewer.contains("even when the plan's declared input domain admits them"));
+    assert!(reviewer.contains("a required plan section or required invariant content is missing"));
+    assert!(reviewer.contains("behavior reachable only with out-of-domain inputs"));
+    assert!(reviewer.contains(
+        "defects in plan-added machinery that do not lead to one of the four outcomes above"
+    ));
+    assert!(reviewer.contains("hardening, defensive checks, or diagnostics quality that the spec or repository instructions do not require"));
+    assert!(reviewer.contains("alternative designs that are no more compliant than the plan's"));
+    assert!(reviewer.contains("Name the anchor in each finding's `requirement`"));
+    assert!(
+        reviewer
+            .contains("show the concrete in-domain scenario or the missing decision in `evidence`")
+    );
+    assert!(
+        reviewer.contains("prefer simplifying or removing that machinery in `proposed_correction`")
+    );
+    assert!(reviewer.contains("Return `no_issues` when no anchored findings remain, even if further hardening is conceivable"));
+    assert!(reviewer.contains("any such rule is missing from `## Invariants`"));
+    assert!(reviewer.contains("If the plan says no rule other than the input domain applies in more than one place, require an explicit reason, and report a finding if the reason is absent or evidence contradicts the claim"));
+    assert!(
+        reviewer.contains("A heading inside a fenced code block does not satisfy the requirement")
+    );
+    assert!(reviewer.contains("check every other place where it applies"));
+    assert!(reviewer.contains(
+        "all violating locations of that rule in one finding, with evidence for each location"
+    ));
+    assert!(reviewer.contains("rerun or check its recorded search procedure"));
+    assert!(reviewer.contains("Report every anchored gap you find, not a sample"));
+    assert!(reviewer.contains(
+        "Within the finding anchoring bar, report actionable findings for research or decisions"
+    ));
+
+    let plan_audit = build(PromptRole::PlanAudit);
+    assert!(plan_audit.contains("state the general rule it instantiates in the rationale"));
+    assert!(plan_audit.contains("when that rule applies beyond the cited location"));
+    assert!(plan_audit.contains("Do not add, remove, or rewrite findings."));
 
     let implementation = build(PromptRole::Implementation);
     assert!(implementation.contains("A plan's use of words such as `blocked`"));
@@ -234,6 +390,70 @@ fn plan_roles_require_research_complete_executable_handoffs() {
     assert!(implementation.contains("Approved plans are proposed guidance"));
     assert!(implementation.contains("selected specification remains the full authoritative scope"));
     assert!(implementation.contains("approved plan is read-only"));
+}
+
+#[test]
+fn plan_convergence_guidance_is_scoped_to_plan_roles() {
+    let profile: Profile = toml::from_str(
+        "schema_version = 3\n[specs]\nactive_globs=['specs/*.md']\nid_regex='(?P<id>.*)'\n[agent]\nbackend='pi'\n",
+    )
+    .expect("profile");
+    let build = |role| {
+        build_prompt(
+            Path::new("/project"),
+            &profile,
+            PromptContext {
+                role,
+                spec_id: "1",
+                spec_path: Path::new("specs/1.md"),
+                plan_path: Some(Path::new(".spec-loop/plans/1.md")),
+                feedback: None,
+                validation_feedback: None,
+                checks: "",
+                implementation_summary: None,
+            },
+        )
+        .expect("build role prompt")
+    };
+
+    let author = build(PromptRole::PlanAuthor);
+    assert!(author.contains("Every authored plan must contain these required sections"));
+    assert!(author.contains("Input-domain invariant:"));
+    assert!(author.contains("Minimal design:"));
+    assert!(author.contains("identify the general rule it shows is broken from the selected spec, repository instructions, or an existing invariant"));
+    let reviewer = build(PromptRole::PlanReview);
+    assert!(
+        reviewer.contains("Check every acceptance criterion, every slice, and every invariant")
+    );
+    let auditor = build(PromptRole::PlanAudit);
+    assert!(auditor.contains("state the general rule it instantiates in the rationale"));
+
+    let excluded_guidance = [
+        "Every authored plan must contain these required sections",
+        "Input-domain invariant:",
+        "Keep the domain as narrow as that evidence allows",
+        "Minimal design:",
+        "identify the general rule it shows is broken",
+        "Check every acceptance criterion, every slice, and every invariant",
+        "Finding anchoring bar:",
+        "plan finding actionability bar",
+        "A reproducible probe establishes facts, not that the scenario is in scope",
+        "The plan's own description of its input domain does not make a finding required",
+        "Required plan content is defined by the plan handoff contract",
+        "state the general rule it instantiates in the rationale",
+    ];
+    for role in [
+        PromptRole::PlanClarification,
+        PromptRole::Implementation,
+        PromptRole::Review,
+        PromptRole::ReviewAudit,
+        PromptRole::ReviewClarification,
+    ] {
+        let prompt = build(role);
+        for guidance in excluded_guidance {
+            assert!(!prompt.contains(guidance), "role {role:?}: {guidance}");
+        }
+    }
 }
 
 #[test]
@@ -384,14 +604,21 @@ fn coherent_slice_guidance_is_role_scoped_and_preserves_full_review_scope() {
     assert!(review.contains("Slice boundaries guide implementation order only"));
     assert!(review.contains("do not narrow review scope or excuse unmet acceptance criteria"));
 
+    let plan_review = build(PromptRole::PlanReview);
+    assert!(
+        plan_review.contains("Check every acceptance criterion, every slice, and every invariant")
+    );
+
     for role in [
-        PromptRole::PlanReview,
         PromptRole::PlanAudit,
         PromptRole::PlanClarification,
         PromptRole::ReviewAudit,
         PromptRole::ReviewClarification,
     ] {
-        assert!(!build(role).contains("slice"));
+        assert!(
+            !build(role)
+                .contains("Check every acceptance criterion, every slice, and every invariant")
+        );
     }
 }
 

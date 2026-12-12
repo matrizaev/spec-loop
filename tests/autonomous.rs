@@ -258,6 +258,9 @@ fn autonomous_dry_run_reports_complete_queue_without_side_effects() {
     success(&output);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Dry run — autonomous queue snapshot"));
+    assert!(stdout.contains("Maximum calls per plan role: 2 (0 means unlimited)"));
+    assert!(stdout.contains("Maximum calls per implementation role: 2 (0 means unlimited)"));
+    assert!(!stdout.contains("Maximum calls per role"));
     assert!(stdout.contains("Queue position: 1 of 2\nSpec: 001\nSource: specs/001.md"));
     assert!(stdout.contains("Queue position: 2 of 2\nSpec: 002\nSource: specs/002.md"));
     assert!(stdout.contains(
@@ -457,10 +460,11 @@ ordering='numeric'
 selection='next'
 [plan]
 path_template='.spec-loop/plans/{{spec_id}}.md'
+max_passes=2
 [agent]
 backend='pi'
 executable={:?}
-[completion]
+[implementation]
 max_passes=2
 [review.context]
 argv=[{:?}]

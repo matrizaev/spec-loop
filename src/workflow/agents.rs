@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::{AgentRequest, WorkflowContext};
 use crate::backend::{self, AgentResponse, BackendFailure, UsageSnapshot};
-use crate::config::AgentBackendKind;
+use crate::config::{AgentBackendKind, AgentStage};
 use crate::error::{Result, SpecLoopError};
 use crate::output::TypedResult;
 use crate::prompts::{self, PromptContext, PromptRole};
@@ -182,7 +182,14 @@ fn begin_agent_attempt(
     spec_id: &str,
 ) -> Result<()> {
     let attempts = context.role_calls.entry(role).or_default();
-    if context.max_passes > 0 && *attempts >= context.max_passes {
+    let (limit, field) = match role.agent_stage() {
+        AgentStage::Planning => (context.plan_max_passes, "plan.max_passes"),
+        AgentStage::Implementation | AgentStage::Review => (
+            context.implementation_max_passes,
+            "implementation.max_passes",
+        ),
+    };
+    if limit > 0 && *attempts >= limit {
         let resume = match role {
             PromptRole::PlanAuthor
             | PromptRole::PlanReview
@@ -194,9 +201,7 @@ fn begin_agent_attempt(
             }
         };
         return Err(SpecLoopError::Workflow(format!(
-            "{} reached profile completion.max_passes limit ({}); changes preserved. Increase completion.max_passes and resume with `{resume}`.",
-            role_display(role),
-            context.max_passes
+            "{role:?} reached profile {field} limit ({limit}); changes preserved. Increase {field} and resume with `{resume}`."
         )));
     }
     *attempts = attempts
