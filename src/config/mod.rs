@@ -31,7 +31,7 @@ pub struct Profile {
     #[serde(default)]
     pub archive: ArchiveConfig,
     #[serde(default)]
-    pub completion: CompletionConfig,
+    pub implementation: ImplementationConfig,
     #[serde(default)]
     pub review: ReviewConfig,
     #[serde(default)]
@@ -77,14 +77,25 @@ pub enum SelectionPolicy {
 #[serde(default, deny_unknown_fields)]
 pub struct PlanConfig {
     pub path_template: String,
+    /// Maximum calls per plan role (`PlanAuthor`, `PlanReview`, `PlanAudit`, `PlanClarification`) per spec; 0 means unlimited.
+    pub max_passes: usize,
 }
 
 impl Default for PlanConfig {
     fn default() -> Self {
         Self {
             path_template: ".spec-loop/plans/{spec_id}.md".to_owned(),
+            max_passes: 0,
         }
     }
+}
+
+/// Calls permitted for implementation and review roles.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ImplementationConfig {
+    /// Maximum calls per implementation role (`Implementation`, `Review`, `ReviewAudit`, `ReviewClarification`) per spec; 0 means unlimited.
+    pub max_passes: usize,
 }
 
 /// Role-specific repository instruction and prompt files.
@@ -328,13 +339,6 @@ pub struct ArchiveConfig {
     pub destination: Option<String>,
 }
 
-/// Retry policy for agent roles.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct CompletionConfig {
-    pub max_passes: usize,
-}
-
 impl Profile {
     pub fn load(path: &Path) -> Result<Self> {
         let contents = std::fs::read_to_string(path)
@@ -350,6 +354,13 @@ impl Profile {
                 path.display()
             )));
         }
+        if document.get("completion").is_some() {
+            return Err(SpecLoopError::Config(format!(
+                "{}: completion.max_passes was replaced by plan.max_passes (plan roles) and implementation.max_passes (implementation and review roles); 0 means unlimited. Remove [completion] and set the new fields.",
+                path.display()
+            )));
+        }
+        validate_max_passes_fields(&document, path)?;
         let profile: Self = document
             .try_into()
             .map_err(|error| SpecLoopError::Config(format!("{}: {error}", path.display())))?;
@@ -372,6 +383,27 @@ impl Profile {
         validate_review_context(&self.review.context)?;
         validate_resource_paths(&self.prompts)
     }
+}
+
+fn validate_max_passes_fields(document: &toml::Value, path: &Path) -> Result<()> {
+    for section in ["plan", "implementation"] {
+        let value = document
+            .get(section)
+            .and_then(toml::Value::as_table)
+            .and_then(|table| table.get("max_passes"));
+        if let Some(value) = value {
+            let valid = value
+                .as_integer()
+                .is_some_and(|integer| usize::try_from(integer).is_ok());
+            if !valid {
+                return Err(SpecLoopError::Config(format!(
+                    "{}: {section}.max_passes must be a non-negative integer representable as usize",
+                    path.display()
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate_specs(specs: &SpecsConfig) -> Result<()> {

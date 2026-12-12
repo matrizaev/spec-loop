@@ -37,7 +37,10 @@ timeout_seconds = 3600
 # model = "your-review-model"
 # context_window_tokens = 128000
 
-[completion]
+[plan]
+max_passes = 0
+
+[implementation]
 max_passes = 0
 
 [actions]

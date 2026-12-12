@@ -334,9 +334,77 @@ fn minimal_profile_defaults_review_context_and_empty_actions() {
         )
         .expect("parse minimal profile");
     profile.validate().expect("validate minimal profile");
-    assert_eq!(profile.completion.max_passes, 0);
+    assert_eq!(profile.plan.max_passes, 0);
+    assert_eq!(profile.implementation.max_passes, 0);
     assert_eq!(profile.review.context.argv, ["git", "diff"]);
     assert!(profile.actions.on_finish.is_empty());
+}
+
+#[test]
+fn split_pass_limits_parse_validate_and_reject_completion() {
+    let valid: Profile = toml::from_str(
+        "schema_version=3\n[specs]\nactive_globs=['specs/*.md']\nid_regex='(?P<id>.*)'\n[plan]\nmax_passes=3\n[implementation]\nmax_passes=4\n",
+    )
+    .expect("parse split pass limits");
+    assert_eq!(valid.plan.max_passes, 3);
+    assert_eq!(valid.implementation.max_passes, 4);
+
+    for (section, value, field) in [
+        ("plan", "-1", "plan.max_passes"),
+        ("plan", "'2'", "plan.max_passes"),
+        ("implementation", "-1", "implementation.max_passes"),
+        ("implementation", "'2'", "implementation.max_passes"),
+    ] {
+        let profile = format!(
+            "schema_version=3\n[specs]\nactive_globs=['specs/*.md']\nid_regex='(?P<id>.*)'\n[{section}]\nmax_passes={value}\n"
+        );
+        let temporary = TempDir::new().expect("create invalid profile directory");
+        let path = temporary.path().join("profile.toml");
+        fs::write(&path, profile).expect("write invalid pass limit profile");
+        let error = Profile::load(&path).expect_err("invalid pass limit should fail");
+        assert!(error.to_string().contains(field), "{error}");
+    }
+
+    let unknown = toml::from_str::<Profile>(
+        "schema_version=3\n[specs]\nactive_globs=['specs/*.md']\nid_regex='(?P<id>.*)'\n[implementation]\nmax_pasess=2\n",
+    )
+    .expect_err("unknown implementation key should fail");
+    assert!(unknown.to_string().contains("max_pasess"), "{unknown}");
+}
+
+#[test]
+fn profile_load_rejects_completion_table_with_migration_message() {
+    for table in ["[completion]\nmax_passes = 0\n", "[completion]\n"] {
+        let temporary = TempDir::new().expect("create profile directory");
+        let path = temporary.path().join("profile.toml");
+        fs::write(
+            &path,
+            format!(
+                "schema_version=3\n[specs]\nactive_globs=['specs/*.md']\nid_regex='(?P<id>.*)'\n{table}"
+            ),
+        )
+        .expect("write obsolete profile");
+
+        let error = Profile::load(&path).expect_err("completion table must be rejected");
+        let message = error.to_string();
+        assert!(message.contains(&path.display().to_string()), "{message}");
+        assert!(
+            message.contains("completion.max_passes was replaced"),
+            "{message}"
+        );
+        assert!(
+            message.contains("plan.max_passes (plan roles)"),
+            "{message}"
+        );
+        assert!(
+            message.contains("implementation.max_passes (implementation and review roles)"),
+            "{message}"
+        );
+        assert!(
+            message.contains("Remove [completion] and set the new fields."),
+            "{message}"
+        );
+    }
 }
 
 #[test]

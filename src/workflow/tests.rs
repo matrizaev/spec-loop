@@ -303,11 +303,12 @@ active_globs = ['specs/*.md']
 id_regex = '^specs/(?P<id>[0-9]+)\.md$'
 [plan]
 path_template = '.spec-loop/plans/{spec_id}.md'
+max_passes = 4
 [agent]
 backend = 'builtin'
 model = 'fixture-model'
 max_tool_calls = 1
-[completion]
+[implementation]
 max_passes = 4
 ",
     )
@@ -315,7 +316,7 @@ max_passes = 4
     (temporary, root)
 }
 
-fn run_fake_builtin(
+pub(super) fn run_fake_builtin(
     root: &Path,
     plan_mode: bool,
     responses: Vec<(PromptRole, String)>,
@@ -342,6 +343,15 @@ fn run_fake_builtin(
 
 #[cfg(unix)]
 fn blocker_fixture(backend: &str, max_passes: usize) -> (TempDir, PathBuf) {
+    blocker_fixture_with_limits(backend, max_passes, max_passes)
+}
+
+#[cfg(unix)]
+pub(super) fn blocker_fixture_with_limits(
+    backend: &str,
+    plan_max_passes: usize,
+    implementation_max_passes: usize,
+) -> (TempDir, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
 
     let (temporary, root) = builtin_workflow_fixture();
@@ -360,20 +370,23 @@ fn blocker_fixture(backend: &str, max_passes: usize) -> (TempDir, PathBuf) {
     }
     fs::write(root.join("user-change"), "preserve me").expect("user file");
     fs::write(root.join(".spec-loop.toml"), format!(
-        "schema_version=3\n[specs]\nactive_globs=['specs/*.md']\nid_regex='^(?:specs|archive)/(?P<id>[0-9]+)\\.md$'\n[agent]\nbackend='{backend}'\nexecutable='./agent'\nmodel='fixture-model'\n[review.context]\nargv=['context-sentinel','argument with spaces']\n[completion]\nmax_passes={max_passes}\n[archive]\nenabled=true\ndestination='archive'\n[[checks]]\nname='fixture check'\nargv=['./check']\n[[actions.on_review_success]]\nname='success'\nargv=['./review-success']\n[[actions.on_finish]]\nname='finish'\nargv=['./finish']\n"
+        "schema_version=3\n[specs]\nactive_globs=['specs/*.md']\nid_regex='^(?:specs|archive)/(?P<id>[0-9]+)\\.md$'\n[agent]\nbackend='{backend}'\nexecutable='./agent'\nmodel='fixture-model'\n[review.context]\nargv=['context-sentinel','argument with spaces']\n[plan]\nmax_passes={plan_max_passes}\n[implementation]\nmax_passes={implementation_max_passes}\n[archive]\nenabled=true\ndestination='archive'\n[[checks]]\nname='fixture check'\nargv=['./check']\n[[actions.on_review_success]]\nname='success'\nargv=['./review-success']\n[[actions.on_finish]]\nname='finish'\nargv=['./finish']\n"
     )).expect("blocker profile");
     (temporary, root)
 }
 
 #[cfg(unix)]
-fn blocker_response(role: PromptRole, mut value: serde_json::Value) -> (PromptRole, String) {
+pub(super) fn blocker_response(
+    role: PromptRole,
+    mut value: serde_json::Value,
+) -> (PromptRole, String) {
     value["protocol_version"] = json!(1);
     value["role"] = json!(role.protocol_name());
     (role, value.to_string())
 }
 
 #[cfg(unix)]
-fn blocker_initial(reviewer: PromptRole) -> (PromptRole, String) {
+pub(super) fn blocker_initial(reviewer: PromptRole) -> (PromptRole, String) {
     if reviewer == PromptRole::PlanReview {
         blocker_response(PromptRole::PlanAuthor, json!({"status":"ready_for_review"}))
     } else {
@@ -385,7 +398,7 @@ fn blocker_initial(reviewer: PromptRole) -> (PromptRole, String) {
 }
 
 #[cfg(unix)]
-fn reviewer_blocked(reviewer: PromptRole) -> (PromptRole, String) {
+pub(super) fn reviewer_blocked(reviewer: PromptRole) -> (PromptRole, String) {
     blocker_response(
         reviewer,
         json!({
@@ -396,7 +409,7 @@ fn reviewer_blocked(reviewer: PromptRole) -> (PromptRole, String) {
 }
 
 #[cfg(unix)]
-fn blocker_auditor(reviewer: PromptRole) -> PromptRole {
+pub(super) fn blocker_auditor(reviewer: PromptRole) -> PromptRole {
     if reviewer == PromptRole::PlanReview {
         PromptRole::PlanAudit
     } else {
@@ -405,7 +418,7 @@ fn blocker_auditor(reviewer: PromptRole) -> PromptRole {
 }
 
 #[cfg(unix)]
-fn adjudication_response(role: PromptRole, outcome: &str) -> (PromptRole, String) {
+pub(super) fn adjudication_response(role: PromptRole, outcome: &str) -> (PromptRole, String) {
     let mut adjudication = json!({"outcome":outcome,"rationale":"Fixture audit decision.","evidence":"Supplied review.reason and selected specification."});
     match outcome {
         "confirmed" => {
@@ -640,58 +653,6 @@ fn wrong_audit_kinds_and_malformed_adjudications_retry_same_auditor() {
                     .contains("requires finding classifications, not blocker adjudication")
             );
             drop(calls);
-            fs::remove_dir_all(logs.expect("run logs")).expect("remove test logs");
-        }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn renewed_blockers_are_audited_and_attempt_limits_preserve_prior_effects() {
-    for reviewer in [PromptRole::PlanReview, PromptRole::Review] {
-        for limit in [1, 4] {
-            let (_temporary, root) = blocker_fixture("builtin", limit);
-            let auditor = blocker_auditor(reviewer);
-            let mut responses = vec![
-                blocker_initial(reviewer),
-                reviewer_blocked(reviewer),
-                adjudication_response(auditor, "unsupported"),
-            ];
-            if limit > 1 {
-                responses.extend([
-                    reviewer_blocked(reviewer),
-                    adjudication_response(auditor, "ambiguous"),
-                ]);
-            }
-            let calls = Arc::new(Mutex::new(Vec::new()));
-            let mut logs = None;
-            let error = run_fake_builtin(
-                &root,
-                reviewer == PromptRole::PlanReview,
-                responses,
-                Arc::clone(&calls),
-                &mut logs,
-            )
-            .expect_err("stop without approval");
-            assert!(error.to_string().contains(if limit == 1 {
-                "completion.max_passes limit"
-            } else {
-                "adjudication remains ambiguous"
-            }));
-            assert_eq!(
-                calls.lock().expect("calls").len(),
-                if limit == 1 { 3 } else { 5 }
-            );
-            assert!(root.join("specs/001.md").is_file());
-            for marker in ["success-ran", "finish-ran", "archive/001.md"] {
-                assert!(!root.join(marker).exists());
-            }
-            if reviewer == PromptRole::Review {
-                assert_eq!(
-                    fs::read_to_string(root.join("checks-ran")).expect("check effects"),
-                    "x"
-                );
-            }
             fs::remove_dir_all(logs.expect("run logs")).expect("remove test logs");
         }
     }
@@ -1580,7 +1541,13 @@ fn exercise_role_blocker(backend: &str, origin: PromptRole, outcome: &str) {
             "confirmed" => "Provide approval",
             "ambiguous" | "renewed" => "Is the required approval available?",
             "auditor_blocked" => "auditor blocked",
-            "exhausted" => "completion.max_passes",
+            "exhausted" => {
+                if planning {
+                    "plan.max_passes"
+                } else {
+                    "implementation.max_passes"
+                }
+            }
             _ => panic!("outcome"),
         };
         assert!(error.contains(expected), "{error}");
@@ -1820,7 +1787,8 @@ fn exercise_native_context(backend: &str, origin: PromptRole, interrupt_audit: b
         profile: &prepared.profile,
         run_dir: &run_dir,
         cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        max_passes: 6,
+        plan_max_passes: 6,
+        implementation_max_passes: 6,
         role_calls: std::collections::BTreeMap::new(),
         role_usage: std::collections::BTreeMap::new(),
         log_index: 0,

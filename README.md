@@ -77,6 +77,14 @@ Built-in-only options:
 - If `agent.max_tool_calls` is omitted, there is no Spec Loop shell-call count ceiling. A positive value caps calls per role; zero is invalid. This does not imply unlimited provider access, runtime, output, or external resources. Pi rejects the field.
 - `agent.max_tool_output_bytes` defaults to a combined stdout/stderr cap of 1,048,576 bytes per shell call; neither stream has a reserved share. Capture consumes the shared budget as pipes are read, without stable stream priority. If lossy UTF-8 decoding expands captured bytes, rendering keeps stdout first, then stderr within the remaining budget, without splitting characters. Overrides must be positive. Pi rejects the field.
 
+### Pass limits
+
+`plan.max_passes` in `[plan]` limits PlanAuthor, PlanReview, PlanAudit, and PlanClarification. `implementation.max_passes` in `[implementation]` limits Implementation, Review, ReviewAudit, and ReviewClarification. Both fields are optional non-negative integers; an omitted value or `0` means unlimited.
+
+Each role has its own call count per spec. Every agent attempt counts, including transport retries, validation-correction retries, and blocker-resume re-invocations. When a role reaches its limit, the workflow stops before another call and preserves changes. Resume plan roles with `--plan --spec ID`, Implementation with `--spec ID`, and review roles with `--review --spec ID`.
+
+`completion.max_passes` and the `[completion]` table have been removed. Profiles containing `[completion]` are rejected before any agent or configured command runs; remove that table and set `plan.max_passes` and `implementation.max_passes` instead.
+
 ## Backends and security
 
 ### Pi

@@ -17,6 +17,8 @@ use crate::run_dir::RunDir;
 
 mod agents;
 mod audits;
+#[cfg(all(test, unix))]
+mod blocker_tests;
 mod execution;
 #[cfg(test)]
 mod tests;
@@ -37,7 +39,8 @@ struct WorkflowContext<'a> {
     profile: &'a Profile,
     run_dir: &'a RunDir,
     cancelled: Arc<AtomicBool>,
-    max_passes: usize,
+    plan_max_passes: usize,
+    implementation_max_passes: usize,
     role_calls: BTreeMap<PromptRole, usize>,
     role_usage: BTreeMap<(String, PromptRole), UsageSnapshot>,
     log_index: usize,
@@ -148,7 +151,8 @@ fn run_at(
         profile: &profile,
         run_dir: &run_dir,
         cancelled,
-        max_passes: profile.completion.max_passes,
+        plan_max_passes: profile.plan.max_passes,
+        implementation_max_passes: profile.implementation.max_passes,
         role_calls: BTreeMap::new(),
         role_usage: BTreeMap::new(),
         log_index: 0,
@@ -569,7 +573,11 @@ fn print_dry_run(cli: &Cli, prepared: &PreparedRun, output: &Output) -> Result<(
             ))?;
         }
     }
-    output.stdout(&format!("Maximum calls per role: {} (0 means unlimited)\n[PASS] Dry run: no agents, checks, or actions invoked.\n", prepared.profile.completion.max_passes))?;
+    output.stdout(&format!(
+        "Maximum calls per plan role: {} (0 means unlimited)\nMaximum calls per implementation role: {} (0 means unlimited)\n[PASS] Dry run: no agents, checks, or actions invoked.\n",
+        prepared.profile.plan.max_passes,
+        prepared.profile.implementation.max_passes
+    ))?;
     Ok(())
 }
 
@@ -655,8 +663,9 @@ fn print_autonomous_dry_run(
         }
     }
     output.stdout(&format!(
-        "\nMaximum calls per role: {} (0 means unlimited)\n[PASS] Dry run: no agents, checks, or actions invoked. This point-in-time queue snapshot does not reserve specifications.\n",
-        prepared.profile.completion.max_passes
+        "\nMaximum calls per plan role: {} (0 means unlimited)\nMaximum calls per implementation role: {} (0 means unlimited)\n[PASS] Dry run: no agents, checks, or actions invoked. This point-in-time queue snapshot does not reserve specifications.\n",
+        prepared.profile.plan.max_passes,
+        prepared.profile.implementation.max_passes
     ))?;
     Ok(())
 }

@@ -11,6 +11,7 @@ selection = "any"
 
 [plan]
 path_template = ".spec-loop/plans/{spec_id}.md"
+max_passes = 0
 
 [prompts]
 plan_author = ["AGENTS.md"]
@@ -52,7 +53,7 @@ thinking = "high"
 enabled = true
 destination = "archive"
 
-[completion]
+[implementation]
 max_passes = 0
 
 [[actions.on_review_success]]
