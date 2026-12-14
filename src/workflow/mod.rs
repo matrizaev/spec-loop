@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::backend::{self, AgentBackend, UsageSnapshot};
 use crate::cli::{Cli, WorkflowMode};
-use crate::config::{AgentBackendKind, Profile};
+use crate::config::Profile;
 use crate::discovery::{self, SpecCandidate};
 use crate::error::{Result, SpecLoopError, io_error};
 use crate::integrity::InputIntegrity;
@@ -354,8 +354,8 @@ fn validate_resources(root: &Path, profile: &Profile) -> Result<()> {
         paths::validate_regular_file(root, path, "prompts")?;
     }
     backend::validate_prerequisites(profile)?;
-    if profile.agent.backend == AgentBackendKind::Pi {
-        paths::resolve_executable(root, &profile.agent.executable, "agent")?;
+    if let Some(executable) = profile.agent.executable_path() {
+        paths::resolve_executable(root, executable, "agent")?;
     }
     Ok(())
 }

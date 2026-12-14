@@ -1,0 +1,12 @@
+# Minimal Codex CLI-backed profile; the model defaults to Codex configuration.
+schema_version = 3
+
+[specs]
+active_globs = ["specs/*.md"]
+id_regex = '^specs/(?P<id>[0-9]+)(?:-[a-z0-9-]+)?\.md$'
+ordering = "numeric"
+selection = "any"
+
+[agent]
+backend = "codex"
+thinking = "medium"

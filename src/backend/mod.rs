@@ -15,7 +15,10 @@ use crate::prompts::PromptRole;
 mod tests;
 
 mod builtin;
+mod claude;
+mod codex;
 pub mod pi;
+mod subprocess;
 
 /// The validated final response from an agent backend.
 #[derive(Clone, Debug)]
@@ -149,6 +152,8 @@ pub fn create(profile: &Profile) -> Box<dyn AgentBackend> {
     match profile.agent.backend {
         AgentBackendKind::Builtin => Box::new(builtin::BuiltinBackend),
         AgentBackendKind::Pi => Box::new(pi::PiBackend),
+        AgentBackendKind::Claude => Box::new(claude::ClaudeBackend),
+        AgentBackendKind::Codex => Box::new(codex::CodexBackend),
     }
 }
 
@@ -156,6 +161,6 @@ pub fn create(profile: &Profile) -> Box<dyn AgentBackend> {
 pub fn validate_prerequisites(profile: &Profile) -> Result<()> {
     match profile.agent.backend {
         AgentBackendKind::Builtin => builtin::validate_shell_prerequisites(),
-        AgentBackendKind::Pi => Ok(()),
+        AgentBackendKind::Pi | AgentBackendKind::Claude | AgentBackendKind::Codex => Ok(()),
     }
 }

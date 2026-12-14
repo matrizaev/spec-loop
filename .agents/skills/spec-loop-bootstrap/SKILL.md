@@ -44,13 +44,13 @@ Read only the files needed to determine:
    workspace state for review.
 5. Whether real specifications already exist and how they are named.
 6. Which backend is intended. `builtin` is the default and uses Spec Loop's
-   ChatGPT OAuth integration; `pi` delegates to the Pi CLI and its own
-   configuration. Choose one explicitly rather than leaving this important
-   decision implicit.
+   ChatGPT OAuth integration; `pi`, `claude`, and `codex` delegate to their CLI
+   harnesses and use each harness's own configuration. Choose one explicitly
+   rather than leaving this important decision implicit.
 
 Stop and ask when the backend, built-in model, or quality gate cannot be
-determined safely. Pi may inherit its model from Pi's own configuration. Do not
-guess project-specific commands.
+determined safely. A subprocess backend may inherit its model from the selected
+harness configuration. Do not guess project-specific commands.
 
 ## 2. Create the Profile
 
@@ -82,6 +82,20 @@ backend = "pi"
 executable = "pi"
 ```
 
+For a Claude Code-backed repository, use this agent section instead:
+
+```toml
+[agent]
+backend = "claude"
+```
+
+For an OpenAI Codex CLI-backed repository, use this agent section instead:
+
+```toml
+[agent]
+backend = "codex"
+```
+
 For a built-in-backed repository, use this agent section instead:
 
 ```toml
@@ -91,8 +105,12 @@ model = "your-chatgpt-model"
 ```
 
 `builtin` requires a non-empty model and prior authorization with
-`spec-loop auth login`. It does not use `OPENAI_API_KEY`. Pi requires a working
-`pi` executable; omit `executable` to use the default `pi`.
+`spec-loop auth login`. It does not use `OPENAI_API_KEY`. Pi, Claude Code, and
+Codex CLI require their respective working executables; omit `executable` to
+use the selected backend's default (`pi`, `claude`, or `codex`). Their model is
+optional and defaults to the harness configuration. All subprocess backends
+receive role prompts on stdin. A reported Claude or Codex permission denial
+fails that role without retry; authentication commands remain built-in-only.
 
 ### Schema v3 Reference
 
@@ -116,11 +134,17 @@ The top-level profile supports these sections and fields:
   `name` and non-empty `argv`; optional `timeout_seconds` must be positive.
 - `[review.context]` is optional. Its `argv` defaults to `["git", "diff"]`.
 - `[agent]` is optional syntactically but must validate for the chosen backend:
-  - `backend`: `"builtin"` (the default) or `"pi"`.
-  - `executable`: executable path/name for Pi; defaults to `"pi"`.
-  - `model`, `thinking`, and `timeout_seconds` are backend-independent.
-    `thinking` accepts `"off"`, `"minimal"`, `"low"`, `"medium"`, `"high"`,
-    `"xhigh"`, or `"max"`.
+  - `backend`: `"builtin"` (the default), `"pi"`, `"claude"`, or `"codex"`.
+  - `executable`: subprocess executable path/name; defaults to `"pi"`,
+    `"claude"`, or `"codex"` for the selected backend.
+  - `model` is required for built-in and optional for subprocess backends, where
+    omission uses the harness's configured model.
+  - `thinking` accepts `"off"`, `"minimal"`, `"low"`, `"medium"`, `"high"`,
+    `"xhigh"`, or `"max"`. Pi passes all levels through; Claude Code accepts
+    `"low"`, `"medium"`, `"high"`, `"xhigh"`, and `"max"`; Codex maps
+    `"off"` to `"none"` and passes the other levels through. Built-in maps
+    `"off"` to `"none"` and passes the other levels through as reasoning effort.
+  - `timeout_seconds`, when set, limits an agent role call.
   - `[agent.stages.planning]`, `[agent.stages.implementation]`, and
     `[agent.stages.review]` may override `model`, `thinking`, and
     `context_window_tokens`.
@@ -131,8 +155,10 @@ The top-level profile supports these sections and fields:
     stdout/stderr cap per shell call.
   - A stage-specific model has its own context capacity. Set that stage's
     `context_window_tokens` when the global limit must not be assumed.
-  - Pi does not require `model`; when omitted, Pi selects from its own
-    configuration.
+  - Pi, Claude Code, and Codex CLI do not require `model`; when omitted, the
+    selected harness uses its configured model. All subprocess backends receive
+    the role prompt on stdin; a reported Claude or Codex permission denial
+    fails the role without retry.
 - `[completion]` is optional:
   - `max_passes` is the non-negative maximum number of calls for each agent
     role. It defaults to `0`, which means unlimited.
@@ -168,7 +194,7 @@ Apply the schema as follows:
 - Replace the review command when `git diff` is not appropriate. It must return
   useful workspace context as argv and must not be a shell wrapper.
 - Add prompt files only when they already exist.
-- For Pi, do not set built-in-only fields.
+- For subprocess backends, do not set built-in-only fields.
 - Use per-stage overrides only when the repository needs distinct models or
   thinking levels.
 - Omit archival and lifecycle actions by default. If requested, configure them

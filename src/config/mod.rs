@@ -178,7 +178,7 @@ pub struct ActionConfig {
     pub timeout_seconds: Option<u64>,
 }
 
-/// Selects built-in `OpenAI` or explicitly configured Pi agent execution.
+/// Selects the built-in backend or a subprocess agent harness.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentBackendKind {
@@ -187,6 +187,32 @@ pub enum AgentBackendKind {
     Builtin,
     /// Pi CLI, using its effective user configuration and resources.
     Pi,
+    /// Claude Code CLI, using its effective user configuration and resources.
+    Claude,
+    /// `OpenAI` Codex CLI, using its effective user configuration and resources.
+    Codex,
+}
+
+impl AgentBackendKind {
+    /// Returns the default executable for subprocess backends.
+    pub fn default_executable(self) -> Option<&'static Path> {
+        match self {
+            Self::Builtin => None,
+            Self::Pi => Some(Path::new("pi")),
+            Self::Claude => Some(Path::new("claude")),
+            Self::Codex => Some(Path::new("codex")),
+        }
+    }
+
+    /// Returns the backend's diagnostic name.
+    pub const fn backend_name(self) -> &'static str {
+        match self {
+            Self::Builtin => "built-in",
+            Self::Pi => "Pi",
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+        }
+    }
 }
 
 /// Reasoning level accepted by Pi and mapped to `OpenAI` Responses effort.
@@ -222,14 +248,52 @@ impl ThinkingLevel {
             Self::Max => ("max", "max"),
         }
     }
+
+    /// Returns this profile spelling's verified value for the selected backend.
+    pub const fn value_for_backend(self, backend: AgentBackendKind) -> Option<&'static str> {
+        match backend {
+            AgentBackendKind::Builtin => Some(self.provider_values().1),
+            AgentBackendKind::Pi => Some(self.provider_values().0),
+            AgentBackendKind::Claude => match self {
+                Self::Off | Self::Minimal => None,
+                Self::Low => Some("low"),
+                Self::Medium => Some("medium"),
+                Self::High => Some("high"),
+                Self::Xhigh => Some("xhigh"),
+                Self::Max => Some("max"),
+            },
+            AgentBackendKind::Codex => match self {
+                Self::Off => Some("none"),
+                Self::Minimal => Some("minimal"),
+                Self::Low => Some("low"),
+                Self::Medium => Some("medium"),
+                Self::High => Some("high"),
+                Self::Xhigh => Some("xhigh"),
+                Self::Max => Some("max"),
+            },
+        }
+    }
+
+    /// Returns the exact schema-v3 profile spelling.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Minimal => "minimal",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
 }
 
 /// Agent settings shared by supported backends.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AgentConfig {
     pub backend: AgentBackendKind,
-    pub executable: PathBuf,
+    pub executable: Option<PathBuf>,
     pub model: Option<String>,
     pub thinking: Option<ThinkingLevel>,
     /// Optional user-provided built-in model context limit.
@@ -240,23 +304,6 @@ pub struct AgentConfig {
     pub timeout_seconds: Option<u64>,
     pub max_tool_calls: Option<usize>,
     pub max_tool_output_bytes: Option<usize>,
-}
-
-impl Default for AgentConfig {
-    fn default() -> Self {
-        Self {
-            backend: AgentBackendKind::default(),
-            executable: PathBuf::from("pi"),
-            model: None,
-            thinking: None,
-            context_window_tokens: None,
-            context_compaction: false,
-            stages: AgentStages::default(),
-            timeout_seconds: None,
-            max_tool_calls: None,
-            max_tool_output_bytes: None,
-        }
-    }
 }
 
 /// Model and thinking overrides for planning, implementation, and review roles.
@@ -287,6 +334,17 @@ pub enum AgentStage {
 }
 
 impl AgentConfig {
+    /// Returns the explicit executable or the selected backend's default subprocess name.
+    pub fn executable_path(&self) -> Option<&Path> {
+        match self.backend {
+            AgentBackendKind::Builtin => None,
+            AgentBackendKind::Pi | AgentBackendKind::Claude | AgentBackendKind::Codex => self
+                .executable
+                .as_deref()
+                .or_else(|| self.backend.default_executable()),
+        }
+    }
+
     /// Returns configured or specification-default retained output bytes per shell call.
     pub const fn max_tool_output_bytes(&self) -> usize {
         match self.max_tool_output_bytes {
@@ -442,6 +500,14 @@ fn validate_plan_and_archive(plan: &PlanConfig, archive: &ArchiveConfig) -> Resu
 }
 
 fn validate_agent(agent: &AgentConfig) -> Result<()> {
+    validate_agent_resources(agent)?;
+    validate_backend_configuration(agent)?;
+    validate_thinking_settings(agent)?;
+    validate_agent_timeout(agent)?;
+    validate_agent_models(agent)
+}
+
+fn validate_agent_resources(agent: &AgentConfig) -> Result<()> {
     for (field, value) in [
         ("agent.context_window_tokens", agent.context_window_tokens),
         (
@@ -462,17 +528,21 @@ fn validate_agent(agent: &AgentConfig) -> Result<()> {
                 "{field} must be positive when set"
             )));
         }
-        if agent.backend == AgentBackendKind::Pi && value.is_some() {
+        if agent.backend != AgentBackendKind::Builtin && value.is_some() {
             return Err(SpecLoopError::Config(format!(
                 "{field} is only valid for the built-in backend"
             )));
         }
     }
-    if agent.backend == AgentBackendKind::Pi && agent.context_compaction {
+    if agent.backend != AgentBackendKind::Builtin && agent.context_compaction {
         return Err(SpecLoopError::Config(
             "agent.context_compaction is only valid for the built-in backend".to_owned(),
         ));
     }
+    Ok(())
+}
+
+fn validate_backend_configuration(agent: &AgentConfig) -> Result<()> {
     match agent.backend {
         AgentBackendKind::Builtin => {
             if agent.model.as_deref().is_none_or(str::is_empty) {
@@ -492,10 +562,10 @@ fn validate_agent(agent: &AgentConfig) -> Result<()> {
                 ));
             }
         }
-        AgentBackendKind::Pi => {
-            if agent.executable.as_os_str().is_empty()
-                || agent.executable.to_string_lossy().contains('\0')
-            {
+        AgentBackendKind::Pi | AgentBackendKind::Claude | AgentBackendKind::Codex => {
+            if agent.executable.as_ref().is_some_and(|executable| {
+                executable.as_os_str().is_empty() || executable.to_string_lossy().contains('\0')
+            }) {
                 return Err(SpecLoopError::Config(
                     "agent.executable cannot be empty or contain NUL".to_owned(),
                 ));
@@ -508,6 +578,36 @@ fn validate_agent(agent: &AgentConfig) -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+fn validate_thinking_settings(agent: &AgentConfig) -> Result<()> {
+    for (field, thinking) in [
+        ("agent.thinking", agent.thinking),
+        (
+            "agent.stages.planning.thinking",
+            agent.stages.planning.thinking,
+        ),
+        (
+            "agent.stages.implementation.thinking",
+            agent.stages.implementation.thinking,
+        ),
+        ("agent.stages.review.thinking", agent.stages.review.thinking),
+    ] {
+        if let Some(thinking) = thinking
+            && thinking.value_for_backend(agent.backend).is_none()
+        {
+            return Err(SpecLoopError::Config(format!(
+                "{field} level {:?} is not supported by the {} backend",
+                thinking.as_str(),
+                agent.backend.backend_name()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_agent_timeout(agent: &AgentConfig) -> Result<()> {
     if agent.timeout_seconds == Some(0) {
         return Err(SpecLoopError::Config(
             "agent.timeout_seconds must be positive when set".to_owned(),
@@ -522,6 +622,10 @@ fn validate_agent(agent: &AgentConfig) -> Result<()> {
             "agent.timeout_seconds exceeds the supported monotonic clock range".to_owned(),
         ));
     }
+    Ok(())
+}
+
+fn validate_agent_models(agent: &AgentConfig) -> Result<()> {
     for (field, value) in [
         ("agent.model", &agent.model),
         ("agent.stages.planning.model", &agent.stages.planning.model),

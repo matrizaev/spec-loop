@@ -863,6 +863,7 @@ fn run_logged_command(
         Path::new(program),
         arguments,
         context.root,
+        commands::ProcessInput::Null,
         timeout_seconds.map(Duration::from_secs),
         &context.cancelled,
     );

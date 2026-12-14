@@ -262,7 +262,7 @@ pub fn response_schema_for_backend(role: PromptRole, backend: AgentBackendKind) 
     let canonical = schema_for_role(role)?;
     match backend {
         AgentBackendKind::Builtin => protocol::provider::project_schema(&canonical),
-        AgentBackendKind::Pi => Ok(canonical),
+        AgentBackendKind::Pi | AgentBackendKind::Claude | AgentBackendKind::Codex => Ok(canonical),
     }
 }
 
@@ -270,6 +270,12 @@ const fn backend_tool_policy(backend: AgentBackendKind) -> &'static str {
     match backend {
         AgentBackendKind::Pi => {
             "Backend tool access: Pi uses the user's effective configuration, tools, extensions, MCP servers, skills, project trust, context files, and inherited environment; Spec Loop adds no Pi overrides."
+        }
+        AgentBackendKind::Claude => {
+            "Backend tool access: Claude Code uses the user's effective configuration and inherited environment; Spec Loop adds no Claude overrides."
+        }
+        AgentBackendKind::Codex => {
+            "Backend tool access: Codex uses the user's effective configuration and inherited environment; Spec Loop adds no Codex overrides."
         }
         AgentBackendKind::Builtin => {
             "Backend tool access: built-in roles use documented OpenAI ChatGPT OAuth and one shell tool only; they do not use Pi extensions, MCP, skills, project trust, or context integrations. Shell commands run automatically without per-command approval via `/bin/sh -c` from project root with inherited environment and same-user permissions. This is not a sandbox: commands may access or transmit credentials and secrets available to the user or change files and systems outside the worktree. Tool transcripts may contain sensitive output and cannot guarantee secret removal."

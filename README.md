@@ -66,16 +66,16 @@ Bare `--dry-run` validates and reports the currently eligible queue as a point-i
 
 ## Configuration
 
-The default backend is built-in OpenAI. Set non-empty `agent.model` and configure ChatGPT authorization before use. Select Pi explicitly with `agent.backend = "pi"`; Pi uses its own model and resources.
+The default backend is built-in OpenAI. Set non-empty `agent.model` and configure ChatGPT authorization before use. Select `agent.backend = "pi"`, `"claude"`, or `"codex"` to run Pi, Claude Code, or OpenAI Codex CLI. Their executable defaults are `pi`, `claude`, and `codex`; their model is optional and defaults to the harness's configured model.
 
-Optional per-stage model and thinking settings override global values. Thinking levels are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`; built-in maps `off` to `none` and other values directly to reasoning effort.
+Optional per-stage model and thinking settings override global values. Thinking levels are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. Built-in maps `off` to `none` and other values directly to reasoning effort. Pi passes all levels through as `--thinking`; Claude Code's `--effort` accepts `low`, `medium`, `high`, `xhigh`, and `max`; Codex maps `off` to `none` and passes `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` as `model_reasoning_effort`. A level unsupported by the selected backend is rejected during profile validation.
 
 Built-in-only options:
 
-- `agent.context_window_tokens` and per-stage limits are positive user-provided values, not model facts. A stage limit overrides the global limit. A stage model override without its own limit has unknown context capacity. No limit is inferred from model names or fetched from a catalog. Pi rejects these fields.
-- `agent.context_compaction` defaults to `false` and opts the built-in backend into the native Responses API compaction operation; Pi cannot enable it. With an applicable user-supplied context limit and trustworthy usage from the latest completed generation, compaction runs before the next generation request when input plus output usage is at least 80% of that limit. It does not estimate missing usage or infer a limit. Unsupported or failed compaction stops the role without retrying generation, changing auth/model, or replaying shell calls. See the [official compaction guide](https://developers.openai.com/api/docs/guides/compaction) and [compact API reference](https://developers.openai.com/api/reference/resources/responses/methods/compact). These API documents do not establish ChatGPT OAuth entitlement or selected-model compatibility.
-- If `agent.max_tool_calls` is omitted, there is no Spec Loop shell-call count ceiling. A positive value caps calls per role; zero is invalid. This does not imply unlimited provider access, runtime, output, or external resources. Pi rejects the field.
-- `agent.max_tool_output_bytes` defaults to a combined stdout/stderr cap of 1,048,576 bytes per shell call; neither stream has a reserved share. Capture consumes the shared budget as pipes are read, without stable stream priority. If lossy UTF-8 decoding expands captured bytes, rendering keeps stdout first, then stderr within the remaining budget, without splitting characters. Overrides must be positive. Pi rejects the field.
+- `agent.context_window_tokens` and per-stage limits are positive user-provided values, not model facts. A stage limit overrides the global limit. A stage model override without its own limit has unknown context capacity. No limit is inferred from model names or fetched from a catalog. Every subprocess backend (Pi, Claude Code, and Codex CLI) rejects these fields.
+- `agent.context_compaction` defaults to `false` and opts the built-in backend into the native Responses API compaction operation; subprocess backends cannot enable it. With an applicable user-supplied context limit and trustworthy usage from the latest completed generation, compaction runs before the next generation request when input plus output usage is at least 80% of that limit. It does not estimate missing usage or infer a limit. Unsupported or failed compaction stops the role without retrying generation, changing auth/model, or replaying shell calls. See the [official compaction guide](https://developers.openai.com/api/docs/guides/compaction) and [compact API reference](https://developers.openai.com/api/reference/resources/responses/methods/compact). These API documents do not establish ChatGPT OAuth entitlement or selected-model compatibility.
+- If `agent.max_tool_calls` is omitted, there is no Spec Loop shell-call count ceiling. A positive value caps calls per role; zero is invalid. This does not imply unlimited provider access, runtime, output, or external resources. Subprocess backends reject the field.
+- `agent.max_tool_output_bytes` defaults to a combined stdout/stderr cap of 1,048,576 bytes per shell call; neither stream has a reserved share. Capture consumes the shared budget as pipes are read, without stable stream priority. If lossy UTF-8 decoding expands captured bytes, rendering keeps stdout first, then stderr within the remaining budget, without splitting characters. Overrides must be positive. Subprocess backends reject the field.
 
 ### Pass limits
 
@@ -90,6 +90,16 @@ Each role has its own call count per spec. Every agent attempt counts, including
 ### Pi
 
 Pi uses the user's configuration, tools, extensions, MCP servers, skills, project trust, context files, and inherited environment. Spec Loop adds no Pi resource overrides and cannot sandbox Pi resources or external effects.
+
+### Claude Code
+
+Claude Code uses the user's configuration, tools, resources, and inherited environment. Spec Loop adds no Claude Code resource overrides and cannot sandbox Claude Code resources or external effects.
+
+### OpenAI Codex CLI
+
+Codex CLI uses the user's configuration, tools, resources, and inherited environment. Spec Loop adds no Codex resource overrides and cannot sandbox Codex resources or external effects.
+
+All subprocess backends receive role prompts on stdin. A reported Claude or Codex permission denial fails that role without retry. Authentication commands remain built-in-only.
 
 ### Built-in OpenAI
 

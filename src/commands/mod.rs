@@ -1,5 +1,5 @@
 use std::ffi::{OsStr, OsString};
-use std::io::Read;
+use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -39,19 +39,56 @@ pub struct ChildOutput {
     pub stderr_truncated: bool,
     /// Why process supervision stopped; captured output is retained for every outcome.
     pub termination: ProcessTermination,
+    /// Whether child stdin was null, fully written, or closed before accepting all bytes.
+    pub stdin: StdinOutcome,
+}
+
+/// Selects null stdin or a borrowed payload written to the child.
+#[derive(Clone, Copy, Debug)]
+pub enum ProcessInput<'a> {
+    /// Connect the child to an immediate end-of-file.
+    Null,
+    /// Write these borrowed bytes to the child, then close stdin.
+    Bytes(&'a [u8]),
+}
+
+/// Describes how the selected child stdin input was delivered.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StdinOutcome {
+    /// The process deadline expired before a child was started.
+    NotStarted,
+    /// The child was started with null stdin.
+    Null,
+    /// The complete borrowed payload was written, then stdin was closed.
+    Complete,
+    /// The child closed stdin before accepting the complete payload.
+    ClosedEarly,
+}
+
+/// Input and supervision settings for a subprocess invocation.
+#[derive(Clone, Copy)]
+pub struct ProcessRunOptions<'a> {
+    /// Select null stdin or the borrowed input payload.
+    pub input: ProcessInput<'a>,
+    /// Absolute deadline shared with the caller's role.
+    pub deadline: Option<Instant>,
+    /// Optional combined byte limit for captured stdout and stderr.
+    pub max_output_bytes: Option<usize>,
+    /// Cancellation state shared with the workflow.
+    pub cancelled: &'a Arc<AtomicBool>,
 }
 
 #[derive(Clone, Copy)]
 struct ProcessOptions<'a> {
-    deadline: Option<Instant>,
-    max_output_bytes: Option<usize>,
+    run: ProcessRunOptions<'a>,
     environment: &'a [(OsString, OsString)],
-    cancelled: &'a Arc<AtomicBool>,
 }
 
-struct ReaderWait<'a> {
-    stdout: &'a thread::JoinHandle<std::io::Result<CapturedOutput>>,
-    stderr: &'a thread::JoinHandle<std::io::Result<CapturedOutput>>,
+struct ReaderWait<'a, 'scope> {
+    stdout: &'a thread::ScopedJoinHandle<'scope, std::io::Result<CapturedOutput>>,
+    stderr: &'a thread::ScopedJoinHandle<'scope, std::io::Result<CapturedOutput>>,
+    stdin_writer: &'a mut Option<thread::ScopedJoinHandle<'scope, std::io::Result<StdinOutcome>>>,
+    stdin_result: &'a mut Option<Result<StdinOutcome>>,
     child: &'a mut std::process::Child,
     program: &'a Path,
     deadline: Option<Instant>,
@@ -59,15 +96,40 @@ struct ReaderWait<'a> {
     termination: &'a mut ProcessTermination,
 }
 
+enum ChildStdinInput<'a> {
+    Null,
+    Bytes {
+        pipe: std::process::ChildStdin,
+        bytes: &'a [u8],
+    },
+}
+
+struct ChildPipes<'a> {
+    stdin: ChildStdinInput<'a>,
+    stdout: std::process::ChildStdout,
+    stderr: std::process::ChildStderr,
+}
+
 pub fn run_process(
     program: &Path,
     args: &[String],
     cwd: &Path,
+    input: ProcessInput<'_>,
     timeout: Option<Duration>,
     cancelled: &Arc<AtomicBool>,
 ) -> Result<ChildOutput> {
     let deadline = process_deadline(timeout)?;
-    run_process_until(program, args, cwd, deadline, None, cancelled)
+    run_process_until(
+        program,
+        args,
+        cwd,
+        ProcessRunOptions {
+            input,
+            deadline,
+            max_output_bytes: None,
+            cancelled,
+        },
+    )
 }
 
 /// Runs a process under an absolute role deadline with an optional combined output cap.
@@ -75,19 +137,9 @@ pub fn run_process_until(
     program: &Path,
     args: &[String],
     cwd: &Path,
-    deadline: Option<Instant>,
-    max_output_bytes: Option<usize>,
-    cancelled: &Arc<AtomicBool>,
+    options: ProcessRunOptions<'_>,
 ) -> Result<ChildOutput> {
-    run_process_until_with_spawn_observer(
-        program,
-        args,
-        cwd,
-        deadline,
-        max_output_bytes,
-        cancelled,
-        || Ok(()),
-    )
+    run_process_until_with_spawn_observer(program, args, cwd, options, || Ok(()))
 }
 
 /// Runs a process and invokes the observer immediately after its successful spawn.
@@ -95,9 +147,7 @@ pub fn run_process_until_with_spawn_observer(
     program: &Path,
     args: &[String],
     cwd: &Path,
-    deadline: Option<Instant>,
-    max_output_bytes: Option<usize>,
-    cancelled: &Arc<AtomicBool>,
+    options: ProcessRunOptions<'_>,
     on_spawn: impl FnOnce() -> Result<()>,
 ) -> Result<ChildOutput> {
     run_process_with_options(
@@ -105,10 +155,8 @@ pub fn run_process_until_with_spawn_observer(
         args,
         cwd,
         ProcessOptions {
-            deadline,
-            max_output_bytes,
+            run: options,
             environment: &[],
-            cancelled,
         },
         on_spawn,
     )
@@ -119,6 +167,7 @@ fn run_process_with_os_args(
     program: &Path,
     args: &[impl AsRef<OsStr>],
     cwd: &Path,
+    input: ProcessInput<'_>,
     timeout: Option<Duration>,
     environment: &[(OsString, OsString)],
     cancelled: &Arc<AtomicBool>,
@@ -128,10 +177,13 @@ fn run_process_with_os_args(
         args,
         cwd,
         ProcessOptions {
-            deadline: process_deadline(timeout)?,
-            max_output_bytes: None,
+            run: ProcessRunOptions {
+                input,
+                deadline: process_deadline(timeout)?,
+                max_output_bytes: None,
+                cancelled,
+            },
             environment,
-            cancelled,
         },
         || Ok(()),
     )
@@ -144,12 +196,13 @@ fn run_process_with_options(
     options: ProcessOptions<'_>,
     on_spawn: impl FnOnce() -> Result<()>,
 ) -> Result<ChildOutput> {
-    let ProcessOptions {
+    let ProcessOptions { run, environment } = options;
+    let ProcessRunOptions {
+        input,
         deadline,
         max_output_bytes,
-        environment,
         cancelled,
-    } = options;
+    } = run;
     ensure_not_cancelled(cancelled)?;
     if deadline_reached(deadline) {
         return Ok(ChildOutput {
@@ -159,6 +212,7 @@ fn run_process_with_options(
             stdout_truncated: false,
             stderr_truncated: false,
             termination: ProcessTermination::TimedOut,
+            stdin: StdinOutcome::NotStarted,
         });
     }
     let mut command = Command::new(program);
@@ -166,7 +220,10 @@ fn run_process_with_options(
         .args(args)
         .envs(environment.iter().map(|(key, value)| (key, value)))
         .current_dir(cwd)
-        .stdin(Stdio::null())
+        .stdin(match input {
+            ProcessInput::Null => Stdio::null(),
+            ProcessInput::Bytes(_) => Stdio::piped(),
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(unix)]
@@ -186,6 +243,33 @@ fn run_process_with_options(
         })?;
         return Err(error);
     }
+    capture_child(child, program, input, deadline, max_output_bytes, cancelled)
+}
+
+fn capture_child(
+    mut child: std::process::Child,
+    program: &Path,
+    input: ProcessInput<'_>,
+    deadline: Option<Instant>,
+    max_output_bytes: Option<usize>,
+    cancelled: &Arc<AtomicBool>,
+) -> Result<ChildOutput> {
+    let stdin = match input {
+        ProcessInput::Null => ChildStdinInput::Null,
+        ProcessInput::Bytes(bytes) => {
+            let Some(pipe) = child.stdin.take() else {
+                terminate_child(&mut child, program)?;
+                child.wait().map_err(|source| {
+                    io_error("wait for child without stdin pipe", program, source)
+                })?;
+                return Err(SpecLoopError::Process(format!(
+                    "{} stdin pipe was not created",
+                    program.display()
+                )));
+            };
+            ChildStdinInput::Bytes { pipe, bytes }
+        }
+    };
     let Some(stdout) = child.stdout.take() else {
         terminate_child(&mut child, program)?;
         child
@@ -206,29 +290,85 @@ fn run_process_with_options(
             program.display()
         )));
     };
+    supervise_child(
+        &mut child,
+        program,
+        ChildPipes {
+            stdin,
+            stdout,
+            stderr,
+        },
+        deadline,
+        max_output_bytes,
+        cancelled,
+    )
+}
+
+fn supervise_child(
+    child: &mut std::process::Child,
+    program: &Path,
+    pipes: ChildPipes<'_>,
+    deadline: Option<Instant>,
+    max_output_bytes: Option<usize>,
+    cancelled: &Arc<AtomicBool>,
+) -> Result<ChildOutput> {
+    let ChildPipes {
+        stdin,
+        stdout,
+        stderr,
+    } = pipes;
     let capture_budget = max_output_bytes.map(CaptureBudget::new).map(Arc::new);
     let stdout_budget = capture_budget.as_ref().map(Arc::clone);
-    let stdout_reader = thread::spawn(move || read_captured(stdout, stdout_budget.as_deref()));
-    let stderr_reader = thread::spawn(move || read_captured(stderr, capture_budget.as_deref()));
-    let (status, mut termination) = wait_for_child(&mut child, program, deadline, cancelled)?;
-    wait_for_readers(ReaderWait {
-        stdout: &stdout_reader,
-        stderr: &stderr_reader,
-        child: &mut child,
-        program,
-        deadline,
-        cancelled,
-        termination: &mut termination,
-    })?;
-    let stdout = join_reader(stdout_reader, program)?;
-    let stderr = join_reader(stderr_reader, program)?;
-    Ok(ChildOutput {
-        status: Some(status),
-        stdout: stdout.bytes,
-        stderr: stderr.bytes,
-        stdout_truncated: stdout.truncated,
-        stderr_truncated: stderr.truncated,
-        termination,
+    let stderr_reader_budget = capture_budget.as_ref().map(Arc::clone);
+    thread::scope(|scope| {
+        let stdout_reader = scope.spawn(move || read_captured(stdout, stdout_budget.as_deref()));
+        let stderr_reader =
+            scope.spawn(move || read_captured(stderr, stderr_reader_budget.as_deref()));
+        let (mut stdin_writer, mut stdin_result) = match stdin {
+            ChildStdinInput::Null => (None, Some(Ok(StdinOutcome::Null))),
+            ChildStdinInput::Bytes { pipe, bytes } => {
+                (Some(scope.spawn(move || write_stdin(pipe, bytes))), None)
+            }
+        };
+        let (status, mut termination) = wait_for_child(
+            child,
+            program,
+            deadline,
+            cancelled,
+            &mut stdin_writer,
+            &mut stdin_result,
+        )?;
+        wait_for_readers(ReaderWait {
+            stdout: &stdout_reader,
+            stderr: &stderr_reader,
+            stdin_writer: &mut stdin_writer,
+            stdin_result: &mut stdin_result,
+            child,
+            program,
+            deadline,
+            cancelled,
+            termination: &mut termination,
+        })?;
+        let stdout = join_reader(stdout_reader, program)?;
+        let stderr = join_reader(stderr_reader, program)?;
+        let stdin = match stdin_result {
+            Some(result) => result?,
+            None => {
+                return Err(SpecLoopError::Process(format!(
+                    "{} stdin writer did not finish",
+                    program.display()
+                )));
+            }
+        };
+        Ok(ChildOutput {
+            status: Some(status),
+            stdout: stdout.bytes,
+            stderr: stderr.bytes,
+            stdout_truncated: stdout.truncated,
+            stderr_truncated: stderr.truncated,
+            termination,
+            stdin,
+        })
     })
 }
 
@@ -237,6 +377,8 @@ fn wait_for_child(
     program: &Path,
     deadline: Option<Instant>,
     cancelled: &AtomicBool,
+    stdin_writer: &mut Option<thread::ScopedJoinHandle<'_, std::io::Result<StdinOutcome>>>,
+    stdin_result: &mut Option<Result<StdinOutcome>>,
 ) -> Result<(ExitStatus, ProcessTermination)> {
     loop {
         let termination = if cancelled.load(Ordering::Relaxed) {
@@ -253,6 +395,14 @@ fn wait_for_child(
                 .map_err(|source| io_error("wait for stopped child process", program, source))?;
             return Ok((status, termination));
         }
+        collect_finished_stdin_writer(stdin_writer, stdin_result, program);
+        if stdin_result.as_ref().is_some_and(Result::is_err) {
+            terminate_child(child, program)?;
+            let status = child.wait().map_err(|source| {
+                io_error("wait for child after stdin write failure", program, source)
+            })?;
+            return Ok((status, ProcessTermination::Exited));
+        }
         if let Some(status) = child
             .try_wait()
             .map_err(|source| io_error("wait for child process", program, source))?
@@ -260,6 +410,31 @@ fn wait_for_child(
             return Ok((status, ProcessTermination::Exited));
         }
         thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn write_stdin(mut stdin: std::process::ChildStdin, bytes: &[u8]) -> std::io::Result<StdinOutcome> {
+    match stdin.write_all(bytes) {
+        Ok(()) => Ok(StdinOutcome::Complete),
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+            Ok(StdinOutcome::ClosedEarly)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn collect_finished_stdin_writer(
+    stdin_writer: &mut Option<thread::ScopedJoinHandle<'_, std::io::Result<StdinOutcome>>>,
+    stdin_result: &mut Option<Result<StdinOutcome>>,
+    program: &Path,
+) {
+    if stdin_result.is_none()
+        && stdin_writer
+            .as_ref()
+            .is_some_and(thread::ScopedJoinHandle::is_finished)
+        && let Some(writer) = stdin_writer.take()
+    {
+        *stdin_result = Some(join_stdin_writer(writer, program));
     }
 }
 
@@ -331,17 +506,20 @@ fn terminate_direct_child(child: &mut std::process::Child, program: &Path) -> Re
     }
 }
 
-fn wait_for_readers(wait: ReaderWait<'_>) -> Result<()> {
+fn wait_for_readers(wait: ReaderWait<'_, '_>) -> Result<()> {
     let ReaderWait {
         stdout,
         stderr,
+        stdin_writer,
+        stdin_result,
         child,
         program,
         deadline,
         cancelled,
         termination,
     } = wait;
-    while !stdout.is_finished() || !stderr.is_finished() {
+    while !stdout.is_finished() || !stderr.is_finished() || stdin_writer.is_some() {
+        collect_finished_stdin_writer(stdin_writer, stdin_result, program);
         if cancelled.load(Ordering::Relaxed) && *termination != ProcessTermination::Interrupted {
             terminate_child(child, program)?;
             *termination = ProcessTermination::Interrupted;
@@ -439,13 +617,23 @@ fn deadline_reached(deadline: Option<Instant>) -> bool {
 }
 
 fn join_reader(
-    handle: thread::JoinHandle<std::io::Result<CapturedOutput>>,
+    handle: thread::ScopedJoinHandle<'_, std::io::Result<CapturedOutput>>,
     program: &Path,
 ) -> Result<CapturedOutput> {
     let result = handle.join().map_err(|_| {
         SpecLoopError::Process(format!("output reader for {} panicked", program.display()))
     })?;
     result.map_err(|source| io_error("read child output", program, source))
+}
+
+fn join_stdin_writer(
+    handle: thread::ScopedJoinHandle<'_, std::io::Result<StdinOutcome>>,
+    program: &Path,
+) -> Result<StdinOutcome> {
+    let result = handle.join().map_err(|_| {
+        SpecLoopError::Process(format!("stdin writer for {} panicked", program.display()))
+    })?;
+    result.map_err(|source| io_error("write child stdin", program, source))
 }
 
 /// Returns [`SpecLoopError::Interrupted`] when cancellation has been requested.
