@@ -16,7 +16,12 @@ fn role_prompt_schema_matches_backend_response_contract() {
         PromptRole::ReviewAudit,
         PromptRole::ReviewClarification,
     ];
-    for (backend, extra) in [("pi", ""), ("builtin", "model = 'fixture-model'\n")] {
+    for (backend, extra) in [
+        ("pi", ""),
+        ("builtin", "model = 'fixture-model'\n"),
+        ("claude", ""),
+        ("codex", ""),
+    ] {
         let profile: Profile = toml::from_str(&format!(
             "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = '{backend}'\n{extra}"
         ))
@@ -829,4 +834,24 @@ fn review_summary_is_untrusted_orientation_context_for_both_backends() {
             assert!(!prompt.contains(&json_summary), "role {role:?}");
         }
     }
+}
+
+#[test]
+fn backend_tool_policies_preserve_existing_text_and_name_new_harnesses() {
+    assert_eq!(
+        super::backend_tool_policy(crate::config::AgentBackendKind::Pi),
+        "Backend tool access: Pi uses the user's effective configuration, tools, extensions, MCP servers, skills, project trust, context files, and inherited environment; Spec Loop adds no Pi overrides."
+    );
+    assert_eq!(
+        super::backend_tool_policy(crate::config::AgentBackendKind::Claude),
+        "Backend tool access: Claude Code uses the user's effective configuration and inherited environment; Spec Loop adds no Claude overrides."
+    );
+    assert_eq!(
+        super::backend_tool_policy(crate::config::AgentBackendKind::Codex),
+        "Backend tool access: Codex uses the user's effective configuration and inherited environment; Spec Loop adds no Codex overrides."
+    );
+    assert!(
+        super::backend_tool_policy(crate::config::AgentBackendKind::Builtin)
+            .contains("built-in roles use documented OpenAI ChatGPT OAuth and one shell tool only")
+    );
 }

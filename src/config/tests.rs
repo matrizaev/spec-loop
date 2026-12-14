@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::Path;
 
 use tempfile::TempDir;
 
@@ -64,6 +65,8 @@ fn documented_profiles_parse_and_validate() {
         include_str!("../../examples/profiles/builtin-call-limit.toml"),
         include_str!("../../examples/profiles/planned-archive.toml"),
         include_str!("../../examples/profiles/status-update.toml"),
+        include_str!("../../examples/profiles/claude.toml"),
+        include_str!("../../examples/profiles/codex.toml"),
         include_str!("../../.spec-loop.toml"),
     ] {
         let profile: Profile = toml::from_str(example).expect("valid example TOML");
@@ -517,4 +520,215 @@ fn context_window_limit_follows_stage_model_inheritance() {
         no_limit.agent.context_window_tokens_for(AgentStage::Review),
         None
     );
+}
+
+#[test]
+fn schema_v3_backend_defaults_map_to_harness_executables() {
+    for (backend, executable) in [
+        ("builtin", None),
+        ("pi", Some("pi")),
+        ("claude", Some("claude")),
+        ("codex", Some("codex")),
+    ] {
+        let model = if backend == "builtin" {
+            "model = 'fixture-model'\n"
+        } else {
+            ""
+        };
+        let profile: Profile = toml::from_str(&format!(
+            "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = '{backend}'\n{model}"
+        ))
+        .expect("parse backend profile");
+        assert_eq!(profile.schema_version, 3);
+        profile.validate().expect("validate backend profile");
+        assert_eq!(
+            profile
+                .agent
+                .executable_path()
+                .map(|path| path.to_string_lossy().into_owned()),
+            executable.map(str::to_owned),
+            "default executable for {backend}"
+        );
+    }
+}
+
+#[test]
+fn claude_and_codex_reject_all_builtin_only_resource_fields() {
+    let fields = [
+        ("context_window_tokens", "7"),
+        ("context_compaction", "true"),
+        ("max_tool_calls", "7"),
+        ("max_tool_output_bytes", "7"),
+    ];
+    for backend in ["claude", "codex"] {
+        let disabled_compaction: Profile = toml::from_str(&format!(
+            "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = '{backend}'\ncontext_compaction = false\n"
+        ))
+        .expect("parse disabled built-in option");
+        disabled_compaction
+            .validate()
+            .expect("explicit false compaction remains valid for subprocess backends");
+        for (field, value) in fields {
+            let profile: Profile = toml::from_str(&format!(
+                "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = '{backend}'\n{field} = {value}\n"
+            ))
+            .expect("parse global backend-only setting");
+            let error = profile.validate().expect_err("built-in-only setting");
+            assert!(
+                error
+                    .to_string()
+                    .contains("only valid for the built-in backend"),
+                "{backend} {field}: {error}"
+            );
+        }
+        for stage in ["planning", "implementation", "review"] {
+            let profile: Profile = toml::from_str(&format!(
+                "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = '{backend}'\n[agent.stages.{stage}]\ncontext_window_tokens = 7\n"
+            ))
+            .expect("parse per-stage context limit");
+            let error = profile.validate().expect_err("stage context limit");
+            assert!(
+                error
+                    .to_string()
+                    .contains("only valid for the built-in backend")
+            );
+        }
+    }
+}
+
+#[test]
+fn thinking_mappings_are_backend_specific_and_rejected_at_profile_load_validation() {
+    for (backend, levels) in [
+        (
+            "claude",
+            [
+                ("off", None),
+                ("minimal", None),
+                ("low", Some("low")),
+                ("medium", Some("medium")),
+                ("high", Some("high")),
+                ("xhigh", Some("xhigh")),
+                ("max", Some("max")),
+            ],
+        ),
+        (
+            "codex",
+            [
+                ("off", Some("none")),
+                ("minimal", Some("minimal")),
+                ("low", Some("low")),
+                ("medium", Some("medium")),
+                ("high", Some("high")),
+                ("xhigh", Some("xhigh")),
+                ("max", Some("max")),
+            ],
+        ),
+    ] {
+        for (level, expected) in levels {
+            let profile: Profile = toml::from_str(&format!(
+                "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = '{backend}'\nthinking = '{level}'\n"
+            ))
+            .expect("parse thinking selection");
+            let validation = profile.validate();
+            if let Some(expected) = expected {
+                validation.expect("validate supported thinking");
+                assert_eq!(
+                    profile
+                        .agent
+                        .thinking
+                        .and_then(|thinking| thinking.value_for_backend(profile.agent.backend)),
+                    Some(expected),
+                    "{backend} effort for {level}"
+                );
+            } else {
+                let error = validation
+                    .expect_err("reject unsupported thinking")
+                    .to_string();
+                assert!(error.contains(level), "{error}");
+                assert!(error.to_lowercase().contains(backend), "{error}");
+            }
+        }
+    }
+
+    for (backend, level, field, stage_table) in [
+        ("claude", "off", "agent.thinking", "[agent]"),
+        (
+            "claude",
+            "minimal",
+            "agent.stages.review.thinking",
+            "[agent.stages.review]",
+        ),
+    ] {
+        let document = if field == "agent.thinking" {
+            format!(
+                "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = '{backend}'\nthinking = '{level}'\n"
+            )
+        } else {
+            format!(
+                "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = '{backend}'\n{stage_table}\nthinking = '{level}'\n"
+            )
+        };
+        let profile: Profile = toml::from_str(&document).expect("parse unsupported effort");
+        let error = profile
+            .validate()
+            .expect_err("unsupported effort")
+            .to_string();
+        assert!(error.contains(field), "{error}");
+        assert!(error.contains(level), "{error}");
+        assert!(error.to_lowercase().contains(backend), "{error}");
+    }
+}
+
+#[test]
+fn explicit_subprocess_executable_overrides_backend_default() {
+    for (backend, executable) in [
+        ("pi", "tools/agent"),
+        ("claude", "tools/claude"),
+        ("codex", "tools/codex"),
+    ] {
+        let profile: Profile = toml::from_str(&format!(
+            "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = '{backend}'\nexecutable = '{executable}'\n"
+        ))
+        .expect("parse explicit executable");
+        profile.validate().expect("validate explicit executable");
+        assert_eq!(
+            profile.agent.executable_path().map(Path::to_path_buf),
+            Some(Path::new(executable).to_path_buf())
+        );
+    }
+}
+
+#[test]
+fn explicit_builtin_executable_remains_ignored() {
+    let profile: Profile = toml::from_str(
+        "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = 'builtin'\nmodel = 'fixture-model'\nexecutable = '/missing/ignored-agent'\n",
+    )
+    .expect("parse built-in profile with legacy executable field");
+    profile
+        .validate()
+        .expect("built-in ignores subprocess executable");
+    assert_eq!(profile.agent.executable_path(), None);
+}
+
+#[test]
+fn unsupported_claude_thinking_is_rejected_for_each_stage_field() {
+    for (stage, field) in [
+        ("planning", "agent.stages.planning.thinking"),
+        ("implementation", "agent.stages.implementation.thinking"),
+        ("review", "agent.stages.review.thinking"),
+    ] {
+        for level in ["off", "minimal"] {
+            let profile: Profile = toml::from_str(&format!(
+                "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = 'claude'\n[agent.stages.{stage}]\nthinking = '{level}'\n"
+            ))
+            .expect("parse unsupported stage thinking");
+            let error = profile
+                .validate()
+                .expect_err("unsupported Claude stage level")
+                .to_string();
+            assert!(error.contains(field), "{error}");
+            assert!(error.contains(level), "{error}");
+            assert!(error.contains("Claude"), "{error}");
+        }
+    }
 }

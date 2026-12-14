@@ -853,6 +853,31 @@ fn every_prompt_collection_receives_filesystem_validation_before_invocation() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn validate_resources_preflights_each_subprocess_backend_executable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_temporary, root) = builtin_workflow_fixture();
+    for backend in ["pi", "claude", "codex"] {
+        let executable_name = format!("agent-{backend}");
+        let executable = root.join(&executable_name);
+        fs::write(&executable, "#!/bin/sh\nexit 0\n").expect("write fake agent");
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))
+            .expect("make fake agent executable");
+        let profile: Profile = toml::from_str(&format!(
+            "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = '{backend}'\nexecutable = './{executable_name}'\n"
+        ))
+        .expect("parse subprocess profile");
+        super::validate_resources(&root, &profile).expect("resolve subprocess executable");
+
+        fs::remove_file(&executable).expect("remove fake agent");
+        let error = super::validate_resources(&root, &profile)
+            .expect_err("missing subprocess executable must fail preflight");
+        assert!(error.to_string().contains("agent executable was not found"));
+    }
+}
+
 #[test]
 fn builtin_typed_correction_uses_continuation_and_correction_only_prompt() {
     let (_temporary, root) = builtin_workflow_fixture();

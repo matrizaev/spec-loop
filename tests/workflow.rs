@@ -181,13 +181,7 @@ impl Fixture {
         let script = format!(
             r#"#!/bin/sh
 set -eu
-prompt=''
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -p) prompt="$2"; shift 2 ;;
-    *) shift ;;
-  esac
-done
+prompt=$(cat)
 printf '%s\n---\n' "$prompt" >> {prompts}
 case "$prompt" in
   *'Implement only selected spec'*)
@@ -319,7 +313,7 @@ fn write_fake_pi(
     temporary: &Path,
 ) {
     let script = format!(
-        "#!/bin/sh\nset -eu\nPROMPT=''\nwhile [ \"$#\" -gt 0 ]; do case \"$1\" in -p) PROMPT=\"$2\"; shift 2 ;; *) shift ;; esac; done\nprintf '%s\\n---\\n' \"$PROMPT\" >> {prompts}\ncase \"$PROMPT\" in\n  *'Create or revise selected plan only'*) printf 'plan-author\\n' >> {agent_events}; PLAN_PATH=$(printf '%s\\n' \"$PROMPT\" | sed -n 's/^Selected plan path: //p'); printf '# Authored plan\\n' > \"$PLAN_PATH\"; cat {plan_ready} ;;\n  *'Independently review plan against selected spec'*) printf 'plan-review\\n' >> {agent_events}; cat {plan_clear} ;;\n  *'Implement only selected spec'*) printf 'implementation:%s\\n' \"$PWD\" >> {agent_events}; printf 'implemented\\n' >> generated.txt; if [ \"${{MODE-}}\" = summary-repair ]; then count=0; [ ! -f {implementation_count} ] || count=$(cat {implementation_count}); count=$((count + 1)); printf '%s' \"$count\" > {implementation_count}; if [ \"$count\" -eq 1 ]; then cat {summary_first}; else cat {summary_second}; fi; elif [ \"${{MODE-}}\" = blocked ]; then cat {blocked}; else cat {ready}; fi ;;\n  *'Audit only supplied implementation-review findings'*) printf 'review-audit:%s\\n' \"$PWD\" >> {agent_events}; count=0; [ ! -f {audit_count} ] || count=$(cat {audit_count}); count=$((count + 1)); printf '%s' \"$count\" > {audit_count}; if [ \"${{MODE-}}\" = blocked ] || {{ [ \"${{MODE-}}\" = clarification-blocked ] && [ \"$count\" -gt 1 ]; }}; then cat {blocker_confirmed}; elif [ \"${{MODE-}}\" = audit-blocked ] || [ \"${{MODE-}}\" = review-context-blocked ]; then cat {audit_blocked}; elif {{ [ \"${{MODE-}}\" = clarify ] || [ \"${{MODE-}}\" = clarification-blocked ]; }} && [ \"$count\" -eq 1 ]; then cat {audit_unsupported}; elif [ \"${{MODE-}}\" = nonactionable ]; then cat {audit_supported_not_required}; else cat {audit_supported}; fi ;;\n  *'Provide citations only for requested implementation-review finding IDs'*) printf 'review-clarification:%s\\n' \"$PWD\" >> {agent_events}; if [ \"${{MODE-}}\" = clarification-blocked ]; then cat {clarification_blocked}; else cat {clarification}; fi ;;\n  *'Independently review current workspace'*) printf 'review:%s\\n' \"$PWD\" >> {agent_events}; if [ \"${{MODE-}}\" = review-context-blocked ]; then cat {review_blocked}; elif [ \"${{MODE-}}\" = finding-repair ] || [ \"${{MODE-}}\" = feedback-isolation ] || [ \"${{MODE-}}\" = review-issues-always ] || [ \"${{MODE-}}\" = clarify ] || [ \"${{MODE-}}\" = audit-blocked ] || [ \"${{MODE-}}\" = clarification-blocked ] || [ \"${{MODE-}}\" = nonactionable ] || [ \"${{MODE-}}\" = iterative-repair ] || [ \"${{MODE-}}\" = summary-repair ]; then count=0; [ ! -f {review_count} ] || count=$(cat {review_count}); count=$((count + 1)); printf '%s' \"$count\" > {review_count}; if [ \"$count\" -eq 1 ] || [ \"${{MODE-}}\" = review-issues-always ] || {{ [ \"${{MODE-}}\" = iterative-repair ] && [ \"$count\" -eq 2 ]; }}; then if [ \"${{MODE-}}\" = feedback-isolation ]; then cat {review_issues_sentinel}; else cat {review_issues}; fi; else cat {review_clear}; fi; elif [ \"${{MODE-}}\" = malformed-review-once ] || [ \"${{MODE-}}\" = malformed-review-always ]; then count=0; [ ! -f {review_count} ] || count=$(cat {review_count}); count=$((count + 1)); printf '%s' \"$count\" > {review_count}; if [ \"${{MODE-}}\" = malformed-review-always ] || [ \"$count\" -eq 1 ]; then cat {malformed}; else cat {review_clear}; fi; else cat {review_clear}; fi ;;\n  *) printf 'unexpected-role\\n' >> {agent_events}; exit 23 ;;\nesac\n",
+        "#!/bin/sh\nset -eu\nPROMPT=$(cat)\nprintf '%s\\n---\\n' \"$PROMPT\" >> {prompts}\ncase \"$PROMPT\" in\n  *'Create or revise selected plan only'*) printf 'plan-author\\n' >> {agent_events}; PLAN_PATH=$(printf '%s\\n' \"$PROMPT\" | sed -n 's/^Selected plan path: //p'); printf '# Authored plan\\n' > \"$PLAN_PATH\"; cat {plan_ready} ;;\n  *'Independently review plan against selected spec'*) printf 'plan-review\\n' >> {agent_events}; cat {plan_clear} ;;\n  *'Implement only selected spec'*) printf 'implementation:%s\\n' \"$PWD\" >> {agent_events}; printf 'implemented\\n' >> generated.txt; if [ \"${{MODE-}}\" = summary-repair ]; then count=0; [ ! -f {implementation_count} ] || count=$(cat {implementation_count}); count=$((count + 1)); printf '%s' \"$count\" > {implementation_count}; if [ \"$count\" -eq 1 ]; then cat {summary_first}; else cat {summary_second}; fi; elif [ \"${{MODE-}}\" = blocked ]; then cat {blocked}; else cat {ready}; fi ;;\n  *'Audit only supplied implementation-review findings'*) printf 'review-audit:%s\\n' \"$PWD\" >> {agent_events}; count=0; [ ! -f {audit_count} ] || count=$(cat {audit_count}); count=$((count + 1)); printf '%s' \"$count\" > {audit_count}; if [ \"${{MODE-}}\" = blocked ] || {{ [ \"${{MODE-}}\" = clarification-blocked ] && [ \"$count\" -gt 1 ]; }}; then cat {blocker_confirmed}; elif [ \"${{MODE-}}\" = audit-blocked ] || [ \"${{MODE-}}\" = review-context-blocked ]; then cat {audit_blocked}; elif {{ [ \"${{MODE-}}\" = clarify ] || [ \"${{MODE-}}\" = clarification-blocked ]; }} && [ \"$count\" -eq 1 ]; then cat {audit_unsupported}; elif [ \"${{MODE-}}\" = nonactionable ]; then cat {audit_supported_not_required}; else cat {audit_supported}; fi ;;\n  *'Provide citations only for requested implementation-review finding IDs'*) printf 'review-clarification:%s\\n' \"$PWD\" >> {agent_events}; if [ \"${{MODE-}}\" = clarification-blocked ]; then cat {clarification_blocked}; else cat {clarification}; fi ;;\n  *'Independently review current workspace'*) printf 'review:%s\\n' \"$PWD\" >> {agent_events}; if [ \"${{MODE-}}\" = review-context-blocked ]; then cat {review_blocked}; elif [ \"${{MODE-}}\" = finding-repair ] || [ \"${{MODE-}}\" = feedback-isolation ] || [ \"${{MODE-}}\" = review-issues-always ] || [ \"${{MODE-}}\" = clarify ] || [ \"${{MODE-}}\" = audit-blocked ] || [ \"${{MODE-}}\" = clarification-blocked ] || [ \"${{MODE-}}\" = nonactionable ] || [ \"${{MODE-}}\" = iterative-repair ] || [ \"${{MODE-}}\" = summary-repair ]; then count=0; [ ! -f {review_count} ] || count=$(cat {review_count}); count=$((count + 1)); printf '%s' \"$count\" > {review_count}; if [ \"$count\" -eq 1 ] || [ \"${{MODE-}}\" = review-issues-always ] || {{ [ \"${{MODE-}}\" = iterative-repair ] && [ \"$count\" -eq 2 ]; }}; then if [ \"${{MODE-}}\" = feedback-isolation ]; then cat {review_issues_sentinel}; else cat {review_issues}; fi; else cat {review_clear}; fi; elif [ \"${{MODE-}}\" = malformed-review-once ] || [ \"${{MODE-}}\" = malformed-review-always ]; then count=0; [ ! -f {review_count} ] || count=$(cat {review_count}); count=$((count + 1)); printf '%s' \"$count\" > {review_count}; if [ \"${{MODE-}}\" = malformed-review-always ] || [ \"$count\" -eq 1 ]; then cat {malformed}; else cat {review_clear}; fi; else cat {review_clear}; fi ;;\n  *) printf 'unexpected-role\\n' >> {agent_events}; exit 23 ;;\nesac\n",
         prompts = shell_quote(prompts),
         agent_events = shell_quote(agent_events),
         plan_ready = shell_quote(&responses.join("plan-ready")),
@@ -398,8 +392,7 @@ fn configure_origin_script(fixture: &Fixture, origin: &'static str) {
     let mut script = format!(
         r#"#!/bin/sh
 set -eu
-prompt=''
-while [ "$#" -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac; done
+prompt=$(cat)
 printf '%s\n---\n' "$prompt" >> {prompts}
 count=0
 [ ! -f {counter} ] || count=$(cat {counter})
@@ -667,10 +660,7 @@ fn configure_blocker_retry_agent(fixture: &Fixture, scope: BlockerReviewScope) {
     let script = format!(
         r#"#!/bin/sh
 set -eu
-prompt=''
-while [ "$#" -gt 0 ]; do
-  case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac
-done
+prompt=$(cat)
 printf '%s\n---\n' "$prompt" >> {prompts}
 case "$prompt" in
   *'Create or revise selected plan only'*) printf 'plan-author\n' >> {agents}; cat {initial} ;;

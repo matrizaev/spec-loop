@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use super::BuiltinConversation;
 use super::provider::ensure_active;
 use crate::backend::builtin::usage::UsageReporter;
-use crate::commands::{ProcessTermination, run_process_until_with_spawn_observer};
+use crate::commands::{
+    ProcessInput, ProcessRunOptions, ProcessTermination, run_process_until_with_spawn_observer,
+};
 use crate::config::Profile;
 use crate::error::{Result, SpecLoopError};
 
@@ -280,9 +282,12 @@ fn run_shell_with_observer(
             Path::new("/bin/sh"),
             &["-c".to_owned(), command.to_owned()],
             root,
-            deadline,
-            Some(max_output_bytes),
-            cancelled,
+            ProcessRunOptions {
+                input: ProcessInput::Null,
+                deadline,
+                max_output_bytes: Some(max_output_bytes),
+                cancelled,
+            },
             on_spawn,
         )?;
         let termination = if cancelled.load(Ordering::Relaxed) {

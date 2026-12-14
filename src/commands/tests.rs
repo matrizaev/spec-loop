@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -8,8 +9,9 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 use super::{
-    ProcessTermination, ensure_not_cancelled, run_process, run_process_until,
-    run_process_until_with_spawn_observer, run_process_with_os_args,
+    ProcessInput, ProcessRunOptions, ProcessTermination, StdinOutcome, ensure_not_cancelled,
+    run_process, run_process_until, run_process_until_with_spawn_observer,
+    run_process_with_os_args,
 };
 
 #[test]
@@ -103,6 +105,7 @@ fn uncapped_process_capture_retains_both_streams() {
         Path::new("/bin/sh"),
         &["-c".to_owned(), "printf abc; printf def >&2".to_owned()],
         temporary.path(),
+        ProcessInput::Null,
         None,
         &Arc::new(AtomicBool::new(false)),
     )
@@ -110,6 +113,7 @@ fn uncapped_process_capture_retains_both_streams() {
 
     assert_eq!(output.stdout, b"abc");
     assert_eq!(output.stderr, b"def");
+    assert_eq!(output.stdin, StdinOutcome::Null);
     assert!(!output.stdout_truncated);
     assert!(!output.stderr_truncated);
 }
@@ -129,9 +133,12 @@ fn run_bounded_capture(root: &Path, command: &str, limit: usize) -> super::Child
         Path::new("/bin/sh"),
         &["-c".to_owned(), command.to_owned()],
         root,
-        Some(Instant::now() + Duration::from_secs(5)),
-        Some(limit),
-        &Arc::new(AtomicBool::new(false)),
+        ProcessRunOptions {
+            input: ProcessInput::Null,
+            deadline: Some(Instant::now() + Duration::from_secs(5)),
+            max_output_bytes: Some(limit),
+            cancelled: &Arc::new(AtomicBool::new(false)),
+        },
     )
     .expect("run bounded process")
 }
@@ -146,14 +153,180 @@ fn absolute_deadline_stops_running_child() {
         Path::new("/bin/sh"),
         &args,
         temporary.path(),
-        Some(started + Duration::from_millis(100)),
-        Some(32),
-        &Arc::new(AtomicBool::new(false)),
+        ProcessRunOptions {
+            input: ProcessInput::Null,
+            deadline: Some(started + Duration::from_millis(100)),
+            max_output_bytes: Some(32),
+            cancelled: &Arc::new(AtomicBool::new(false)),
+        },
     )
     .expect("run process with deadline");
 
     assert_eq!(output.termination, ProcessTermination::TimedOut);
+    assert_eq!(output.stdin, StdinOutcome::Null);
     assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn borrowed_stdin_is_written_to_eof_while_both_output_streams_are_drained() {
+    let temporary = TempDir::new().expect("process fixture");
+    let capture = temporary.path().join("prompt.bin");
+    let prompt = large_prompt();
+    let command = format!(
+        "exec 3<&0; cat <&3 > {} & head -c 262144 /dev/zero & head -c 262144 /dev/zero >&2 & wait",
+        capture.display()
+    );
+    let output = run_process(
+        Path::new("/bin/sh"),
+        &["-c".to_owned(), command],
+        temporary.path(),
+        ProcessInput::Bytes(&prompt),
+        Some(Duration::from_secs(5)),
+        &Arc::new(AtomicBool::new(false)),
+    )
+    .expect("write prompt concurrently with child output");
+
+    assert_eq!(output.termination, ProcessTermination::Exited);
+    assert_eq!(output.stdin, StdinOutcome::Complete);
+    assert!(output.status.is_some_and(|status| status.success()));
+    assert_eq!(fs::read(capture).expect("captured prompt bytes"), prompt);
+    assert_eq!(output.stdout, vec![0; 262_144]);
+    assert_eq!(output.stderr, vec![0; 262_144]);
+}
+
+#[test]
+fn early_child_exit_preserves_its_nonzero_status_and_streams() {
+    let temporary = TempDir::new().expect("process fixture");
+    let prompt = large_prompt();
+    let output = run_process(
+        Path::new("/bin/sh"),
+        &[
+            "-c".to_owned(),
+            "printf child-out; printf child-err >&2; exit 7".to_owned(),
+        ],
+        temporary.path(),
+        ProcessInput::Bytes(&prompt),
+        Some(Duration::from_secs(5)),
+        &Arc::new(AtomicBool::new(false)),
+    )
+    .expect("classify child exit after closing stdin");
+
+    assert_eq!(output.termination, ProcessTermination::Exited);
+    assert_eq!(output.stdin, StdinOutcome::ClosedEarly);
+    assert_eq!(output.status.and_then(|status| status.code()), Some(7));
+    assert_eq!(output.stdout, b"child-out");
+    assert_eq!(output.stderr, b"child-err");
+}
+
+#[test]
+fn successful_child_that_closes_stdin_early_reports_incomplete_delivery() {
+    let temporary = TempDir::new().expect("process fixture");
+    let prompt = large_prompt();
+    let output = run_process(
+        Path::new("/bin/sh"),
+        &[
+            "-c".to_owned(),
+            "dd bs=1 count=1 of=/dev/null 2>/dev/null; exec 0<&-; printf accepted".to_owned(),
+        ],
+        temporary.path(),
+        ProcessInput::Bytes(&prompt),
+        Some(Duration::from_secs(5)),
+        &Arc::new(AtomicBool::new(false)),
+    )
+    .expect("observe incomplete stdin delivery");
+
+    assert_eq!(output.termination, ProcessTermination::Exited);
+    assert!(output.status.is_some_and(|status| status.success()));
+    assert_eq!(output.stdin, StdinOutcome::ClosedEarly);
+    assert_eq!(output.stdout, b"accepted");
+}
+
+#[test]
+fn null_stdin_is_eof_and_child_environment_is_inherited() {
+    let temporary = TempDir::new().expect("process fixture");
+    let environment = [(
+        OsString::from("SPEC_LOOP_SENTINEL"),
+        OsString::from("present"),
+    )];
+    let output = run_process_with_os_args(
+        Path::new("/bin/sh"),
+        &[
+            OsString::from("-c"),
+            OsString::from(
+                "if IFS= read -r line; then exit 8; fi; printf 'eof:'; printf '%s' \"$SPEC_LOOP_SENTINEL\"",
+            ),
+        ],
+        temporary.path(),
+        ProcessInput::Null,
+        Some(Duration::from_secs(2)),
+        &environment,
+        &Arc::new(AtomicBool::new(false)),
+    )
+    .expect("run child with null stdin");
+
+    assert!(output.status.is_some_and(|status| status.success()));
+    assert_eq!(output.stdout, b"eof:present");
+    assert_eq!(output.stdin, StdinOutcome::Null);
+}
+
+#[test]
+fn timeout_while_stdin_writer_is_blocked_terminates_and_joins_writer() {
+    let temporary = TempDir::new().expect("process fixture");
+    let started = Instant::now();
+    let prompt = large_prompt();
+    let output = run_process(
+        Path::new("/bin/sh"),
+        &["-c".to_owned(), "sleep 30".to_owned()],
+        temporary.path(),
+        ProcessInput::Bytes(&prompt),
+        Some(Duration::from_millis(100)),
+        &Arc::new(AtomicBool::new(false)),
+    )
+    .expect("terminate child and prompt writer on timeout");
+
+    assert_eq!(output.termination, ProcessTermination::TimedOut);
+    assert_eq!(output.stdin, StdinOutcome::ClosedEarly);
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn cancellation_while_stdin_writer_is_blocked_terminates_and_joins_writer() {
+    let temporary = TempDir::new().expect("process fixture");
+    let marker = temporary.path().join("child-started");
+    let command = format!("printf started > {}; sleep 30", marker.display());
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancellation = Arc::clone(&cancelled);
+    let root = temporary.path().to_path_buf();
+    let prompt = large_prompt();
+    let worker = std::thread::spawn(move || {
+        run_process(
+            Path::new("/bin/sh"),
+            &["-c".to_owned(), command],
+            &root,
+            ProcessInput::Bytes(&prompt),
+            Some(Duration::from_secs(5)),
+            &cancellation,
+        )
+    });
+    let bound = Instant::now() + Duration::from_secs(2);
+    while !marker.exists() && Instant::now() < bound {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    cancelled.store(true, Ordering::Relaxed);
+    let output = worker
+        .join()
+        .expect("join process worker")
+        .expect("supervise cancelled writer");
+
+    assert!(marker.exists(), "fixture child must start");
+    assert_eq!(output.termination, ProcessTermination::Interrupted);
+    assert_eq!(output.stdin, StdinOutcome::ClosedEarly);
+}
+
+fn large_prompt() -> Vec<u8> {
+    let mut prompt = vec![b'-'];
+    prompt.resize(262_144, b'x');
+    prompt
 }
 
 #[test]
@@ -173,7 +346,14 @@ fn cancellation_before_spawn_does_not_run_the_child() {
     fs::set_permissions(&script, permissions).expect("make fixture executable");
     let cancelled = Arc::new(AtomicBool::new(true));
 
-    let result = run_process(&script, &[], temporary.path(), None, &cancelled);
+    let result = run_process(
+        &script,
+        &[],
+        temporary.path(),
+        ProcessInput::Null,
+        None,
+        &cancelled,
+    );
 
     assert!(result.is_err_and(|error| matches!(error, crate::error::SpecLoopError::Interrupted)));
     assert!(!marker.exists());
@@ -204,6 +384,7 @@ fn timeout_after_direct_child_exit_terminates_pipe_holding_descendants() {
         Path::new("/bin/sh"),
         &script_arg,
         temporary.path(),
+        ProcessInput::Null,
         Some(Duration::from_millis(150)),
         &[],
         &Arc::new(AtomicBool::new(false)),
@@ -243,6 +424,7 @@ fn timeout_terminates_descendants_holding_output_pipes() {
         Path::new("/bin/sh"),
         &script_arg,
         temporary.path(),
+        ProcessInput::Null,
         Some(Duration::from_millis(100)),
         &[],
         &Arc::new(AtomicBool::new(false)),
@@ -290,9 +472,12 @@ fn spawn_observer_counts_only_successful_process_spawns() {
         Path::new("/bin/sh"),
         &["-c".to_owned(), "exit 0".to_owned()],
         temporary.path(),
-        None,
-        None,
-        &Arc::new(AtomicBool::new(false)),
+        ProcessRunOptions {
+            input: ProcessInput::Null,
+            deadline: None,
+            max_output_bytes: None,
+            cancelled: &Arc::new(AtomicBool::new(false)),
+        },
         || {
             spawned.fetch_add(1, Ordering::Relaxed);
             Ok(())
@@ -306,9 +491,12 @@ fn spawn_observer_counts_only_successful_process_spawns() {
         &temporary.path().join("missing-executable"),
         &[],
         temporary.path(),
-        None,
-        None,
-        &Arc::new(AtomicBool::new(false)),
+        ProcessRunOptions {
+            input: ProcessInput::Null,
+            deadline: None,
+            max_output_bytes: None,
+            cancelled: &Arc::new(AtomicBool::new(false)),
+        },
         || {
             spawned.fetch_add(1, Ordering::Relaxed);
             Ok(())
@@ -328,6 +516,7 @@ fn relative_timeouts_convert_once_and_fail_closed_before_spawn() {
             Path::new("/bin/sh"),
             &arguments,
             temporary.path(),
+            ProcessInput::Null,
             Some(timeout),
             &cancelled,
         );
@@ -335,6 +524,7 @@ fn relative_timeouts_convert_once_and_fail_closed_before_spawn() {
             Path::new("/bin/sh"),
             &arguments,
             temporary.path(),
+            ProcessInput::Null,
             Some(timeout),
             &[],
             &cancelled,
@@ -364,9 +554,12 @@ fn relative_timeouts_convert_once_and_fail_closed_before_spawn() {
         Path::new("/bin/sh"),
         &arguments,
         temporary.path(),
-        deadline,
-        None,
-        &cancelled,
+        ProcessRunOptions {
+            input: ProcessInput::Null,
+            deadline,
+            max_output_bytes: None,
+            cancelled: &cancelled,
+        },
         || {
             observed.fetch_add(1, Ordering::Relaxed);
             Ok(())
@@ -374,6 +567,7 @@ fn relative_timeouts_convert_once_and_fail_closed_before_spawn() {
     )
     .expect("past deadline");
     assert_eq!(output.termination, ProcessTermination::TimedOut);
+    assert_eq!(output.stdin, StdinOutcome::NotStarted);
     assert_eq!(observed.load(Ordering::Relaxed), 0);
     cancelled.store(true, Ordering::Relaxed);
     assert!(matches!(
@@ -381,9 +575,12 @@ fn relative_timeouts_convert_once_and_fail_closed_before_spawn() {
             Path::new("/bin/sh"),
             &arguments,
             temporary.path(),
-            deadline,
-            None,
-            &cancelled
+            ProcessRunOptions {
+                input: ProcessInput::Null,
+                deadline,
+                max_output_bytes: None,
+                cancelled: &cancelled,
+            }
         ),
         Err(crate::error::SpecLoopError::Interrupted)
     ));
@@ -399,6 +596,7 @@ fn nonzero_exit_preserves_status_and_both_streams() {
             "printf out; printf err >&2; exit 7".to_owned(),
         ],
         temporary.path(),
+        ProcessInput::Null,
         Some(Duration::from_secs(2)),
         &Arc::new(AtomicBool::new(false)),
     )
@@ -427,6 +625,7 @@ fn cancellation_after_spawn_terminates_running_and_pipe_holding_children() {
                     ),
                 ],
                 &root,
+                ProcessInput::Null,
                 Some(Duration::from_secs(5)),
                 &cancellation,
             )
@@ -468,9 +667,12 @@ fn spawn_observer_failure_terminates_and_waits_for_child() {
         Path::new("/bin/sh"),
         &["-c".to_owned(), "sleep 30".to_owned()],
         temporary.path(),
-        Some(started + Duration::from_secs(2)),
-        None,
-        &Arc::new(AtomicBool::new(false)),
+        ProcessRunOptions {
+            input: ProcessInput::Null,
+            deadline: Some(started + Duration::from_secs(2)),
+            max_output_bytes: None,
+            cancelled: &Arc::new(AtomicBool::new(false)),
+        },
         || {
             Err(crate::error::SpecLoopError::Workflow(
                 "observer failed".to_owned(),

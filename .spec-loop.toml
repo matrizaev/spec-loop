@@ -26,7 +26,7 @@ thinking = "xhigh"
 max_tool_calls = 500
 
 [plan]
-max_passes = 0
+max_passes = 3
 
 [implementation]
 max_passes = 0

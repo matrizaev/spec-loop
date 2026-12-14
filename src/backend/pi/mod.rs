@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -7,11 +6,11 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::{AgentBackend, AgentInvocation, AgentResponse, AgentRun, BackendFailure};
-use crate::commands::{ProcessTermination, run_process, status_success};
+use crate::backend::subprocess;
+use crate::commands::{ProcessInput, run_process};
 use crate::config::{AgentConfig, Profile};
-use crate::error::{Result, SpecLoopError, io_error};
+use crate::error::{Result, SpecLoopError};
 use crate::output::Output;
-use crate::paths;
 use crate::prompts::PromptRole;
 
 #[cfg(test)]
@@ -47,36 +46,21 @@ fn run_agent(
     cancelled: &Arc<AtomicBool>,
     output_formatter: &Output,
 ) -> Result<AgentRun> {
-    let args = arguments(&profile.agent, role, prompt);
+    let args = arguments(&profile.agent, role);
     let timeout = profile.agent.timeout_seconds.map(Duration::from_secs);
     let cwd = PathBuf::from(root);
-    let executable = paths::resolve_executable(root, &profile.agent.executable, "agent")?;
-    let executable = fs::canonicalize(&executable)
-        .map_err(|source| io_error("resolve agent executable", &executable, source))?;
-    let mut command_argv = vec![executable.display().to_string()];
-    command_argv.extend(display_arguments(&args).into_iter().map(str::to_owned));
-    output_formatter.stdout(&format!(
-        "  Pi command argv: {command_argv:?}\n  Working directory: {}\n",
-        cwd.display()
-    ))?;
-    let output = run_process(&executable, &args, &cwd, timeout, cancelled)?;
-    let outcome = if output.termination == ProcessTermination::Interrupted {
-        Err(SpecLoopError::Interrupted)
-    } else if output.termination == ProcessTermination::TimedOut {
-        Err(SpecLoopError::Timeout(
-            "Pi agent call exceeded configured timeout".to_owned(),
-        ))
-    } else if !status_success(&output) {
-        let status = output
-            .status
-            .map_or_else(|| "unknown status".to_owned(), |status| status.to_string());
-        Err(SpecLoopError::Agent(format!(
-            "Pi exited with {status}; stderr: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )))
-    } else {
-        parse_jsonl(&output.stdout)
-    };
+    let executable = subprocess::resolve_executable(root, &profile.agent, "Pi")?;
+    subprocess::display_command(output_formatter, "Pi", &executable, &args, &cwd)?;
+    let output = run_process(
+        &executable,
+        &args,
+        &cwd,
+        ProcessInput::Bytes(prompt.as_bytes()),
+        timeout,
+        cancelled,
+    )?;
+    let outcome = subprocess::classify_process_outcome(&output, "Pi")
+        .and_then(|()| parse_jsonl(&output.stdout));
     Ok(AgentRun {
         outcome: outcome.map_err(BackendFailure::retryable),
         continuation: None,
@@ -86,22 +70,7 @@ fn run_agent(
     })
 }
 
-fn display_arguments(args: &[String]) -> Vec<&str> {
-    let mut redact_next = false;
-    args.iter()
-        .map(|argument| {
-            if redact_next {
-                redact_next = false;
-                "<prompt omitted>"
-            } else {
-                redact_next = argument == "-p";
-                argument
-            }
-        })
-        .collect()
-}
-
-fn arguments(agent: &AgentConfig, role: PromptRole, prompt: &str) -> Vec<String> {
+fn arguments(agent: &AgentConfig, role: PromptRole) -> Vec<String> {
     let stage = role.agent_stage();
     let mut args = vec![
         "--no-session".to_owned(),
@@ -117,7 +86,6 @@ fn arguments(agent: &AgentConfig, role: PromptRole, prompt: &str) -> Vec<String>
             thinking.provider_values().0.to_owned(),
         ]);
     }
-    args.extend(["-p".to_owned(), prompt.to_owned()]);
     args
 }
 

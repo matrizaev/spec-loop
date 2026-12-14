@@ -51,7 +51,7 @@ impl Fixture {
         write_fake_pi(&pi, &prompts, &agents, &responses);
         write_responses(&responses);
         write_commands(&tools, &events);
-        write_profile(&root, &tools, &pi);
+        write_profile(&root, &tools, &pi, "pi");
         Self {
             temporary,
             root,
@@ -84,6 +84,11 @@ fn bare_missing_plan_is_planned_reviewed_then_implemented_in_one_run() {
         "# Authored plan\n"
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Pi command argv:"));
+    assert!(
+        !stdout.contains("Create or revise selected plan only"),
+        "the stdin prompt must not appear in displayed command output"
+    );
     for label in [
         "Stage: agent plan-author (attempt 1; spec 001)",
         "Stage: agent plan-review (attempt 1; spec 001)",
@@ -342,12 +347,440 @@ fn autonomous_dry_run_fails_closed_on_later_candidate_resources() {
     assert!(!fixture.events.exists());
 }
 
+#[test]
+fn claude_and_codex_complete_the_full_autonomous_workflow() {
+    for backend in ["claude", "codex"] {
+        assert_backend_full_workflow(backend);
+    }
+}
+
+fn assert_backend_full_workflow(backend: &str) {
+    let fixture = Fixture::new(1);
+    fs::remove_file(fixture.root.join(".spec-loop/plans/001.md")).expect("remove plan");
+    let executable = configure_fake_backend(&fixture, backend);
+    let output = fixture.run(&[], &[("HARNESS_SENTINEL", "inherited-value")]);
+
+    assert_successful_backend_stages(backend, &fixture, &output);
+    assert_backend_invocations(backend, &fixture);
+    assert_configured_commands_received_eof(&fixture);
+    assert_successful_backend_logs(backend, &output);
+    assert!(executable.is_file());
+}
+
+fn assert_successful_backend_stages(backend: &str, fixture: &Fixture, output: &Output) {
+    success(output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let display_name = backend_display_name(backend);
+    assert!(
+        stdout.contains(&format!("{display_name} command argv:")),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("Create or revise selected plan only"),
+        "the stdin prompt must not appear in displayed output"
+    );
+    for label in [
+        "Stage: agent plan-author (attempt 1; spec 001)",
+        "Stage: agent plan-review (attempt 1; spec 001)",
+        "[PASS] Plan approved for spec 001.",
+        "Stage: agent implementation (attempt 1; spec 001)",
+        "Stage: agent review (attempt 1; spec 001)",
+        "[PASS] Review approved for spec 001.",
+    ] {
+        assert!(
+            stdout.contains(label),
+            "{backend}: missing {label}: {stdout}"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(fixture.root.join(".spec-loop/plans/001.md")).expect("authored plan"),
+        "# Authored plan\n"
+    );
+    assert_eq!(
+        fs::read_to_string(&fixture.agents)
+            .expect("agent stages")
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "plan-author",
+            "plan-review",
+            "implementation:001",
+            "review:001"
+        ]
+    );
+    let prompts = fs::read_to_string(&fixture.prompts).expect("captured stdin prompts");
+    for expected in [
+        "Create or revise selected plan only",
+        "Independently review plan against selected spec",
+        "Implement only selected spec",
+        "Independently review current workspace",
+    ] {
+        assert!(prompts.contains(expected), "missing prompt {expected}");
+    }
+}
+
+fn assert_backend_invocations(backend: &str, fixture: &Fixture) {
+    let expected_args = match backend {
+        "claude" => "-p --output-format stream-json --verbose --no-session-persistence",
+        "codex" => "exec --json --ephemeral -",
+        _ => panic!("unsupported fake backend {backend}"),
+    };
+    let invocations = fs::read_to_string(fixture.temporary.path().join("invocations.log"))
+        .expect("fake harness invocations");
+    assert_eq!(invocations.lines().count(), 4, "{invocations}");
+    for invocation in invocations.lines() {
+        assert_eq!(
+            invocation,
+            format!("{}|inherited-value|{expected_args}", fixture.root.display())
+        );
+    }
+}
+
+fn assert_configured_commands_received_eof(fixture: &Fixture) {
+    let events = fs::read_to_string(&fixture.events).expect("check/action events");
+    assert!(events.lines().count() >= 4, "{events}");
+    assert!(
+        events.lines().all(|event| event.ends_with("|stdin-eof")),
+        "configured checks and actions must receive null stdin: {events}"
+    );
+    for name in ["check-one", "check-two", "review-success", "finish"] {
+        assert!(events.contains(name), "missing {name}: {events}");
+    }
+}
+
+fn assert_successful_backend_logs(backend: &str, output: &Output) {
+    let logs = run_log_directory(output);
+    for (call, role, response_name) in [
+        (1, "plan-author", "plan-author"),
+        (2, "plan-review", "plan-review"),
+        (3, "implementation", "implementation"),
+        (6, "review", "review"),
+    ] {
+        assert_eq!(
+            fs::read(logs.join(format!("agent-{call:04}-{role}.stdout.jsonl")))
+                .expect("raw backend stdout log"),
+            backend_stream(backend, response_name, false),
+            "{backend} raw stdout for {role}"
+        );
+        assert_eq!(
+            fs::read(logs.join(format!("agent-{call:04}-{role}.stderr.log")))
+                .expect("raw stderr log"),
+            Vec::<u8>::new()
+        );
+    }
+    fs::remove_dir_all(logs).expect("remove workflow logs");
+}
+
+#[test]
+fn claude_and_codex_propagate_failures_and_stop_on_permission_denial_without_retry() {
+    for backend in ["claude", "codex"] {
+        assert_backend_failure_propagates(backend);
+        assert_backend_denial_stops_without_retry(backend);
+    }
+}
+
+fn assert_backend_failure_propagates(backend: &str) {
+    let fixture = Fixture::new(1);
+    fs::remove_file(fixture.root.join(".spec-loop/plans/001.md")).expect("remove plan");
+    configure_fake_backend(&fixture, backend);
+    let output = fixture.run(&[], &[("BACKEND_FAIL", "implementation")]);
+    assert!(!output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(&format!(
+            "{} exited with exit status: 7",
+            backend_display_name(backend)
+        )),
+        "{stdout}"
+    );
+    assert!(stdout.contains("Stage: agent implementation (attempt 1; spec 001)"));
+    assert!(!stdout.contains("Stage: agent review (attempt 1; spec 001)"));
+    assert_eq!(
+        fs::read_to_string(&fixture.agents)
+            .expect("failure agent events")
+            .lines()
+            .filter(|line| *line == "implementation:001")
+            .count(),
+        2,
+        "ordinary non-zero subprocess failures follow the existing retry policy"
+    );
+    let logs = run_log_directory(&output);
+    for call in [3, 4] {
+        assert_eq!(
+            fs::read(logs.join(format!("agent-{call:04}-implementation.stdout.jsonl")))
+                .expect("failed child stdout log"),
+            backend_failure_stream(backend)
+        );
+        assert_eq!(
+            fs::read(logs.join(format!("agent-{call:04}-implementation.stderr.log")))
+                .expect("failed child stderr log"),
+            b"fixture failure stderr\n"
+        );
+    }
+    assert!(
+        !fixture.events.exists(),
+        "failed implementation must not run later checks/actions"
+    );
+    fs::remove_dir_all(logs).expect("remove failure logs");
+}
+
+fn assert_backend_denial_stops_without_retry(backend: &str) {
+    let fixture = Fixture::new(1);
+    fs::remove_file(fixture.root.join(".spec-loop/plans/001.md")).expect("remove plan");
+    configure_fake_backend(&fixture, backend);
+    let output = fixture.run(&[], &[("BACKEND_DENY", "implementation")]);
+    assert!(!output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("1 permission denial"), "{stdout}");
+    assert!(
+        stdout.contains(&format!(
+            "user's {} configuration",
+            backend_display_name(backend)
+        )),
+        "{stdout}"
+    );
+    let reported_tool = if backend == "codex" {
+        "command_execution"
+    } else {
+        "Bash"
+    };
+    assert!(stdout.contains(reported_tool), "{stdout}");
+    assert!(!stdout.contains("Stage: agent review (attempt 1; spec 001)"));
+    assert_eq!(
+        fs::read_to_string(&fixture.agents)
+            .expect("denial agent events")
+            .lines()
+            .filter(|line| *line == "implementation:001")
+            .count(),
+        1,
+        "fatal permission denial must not retry"
+    );
+    assert!(
+        !fixture.events.exists(),
+        "denial must prevent checks and lifecycle actions"
+    );
+    let logs = run_log_directory(&output);
+    assert_eq!(
+        fs::read(logs.join("agent-0003-implementation.stdout.jsonl"))
+            .expect("denial raw stdout log"),
+        backend_stream(backend, "implementation", true)
+    );
+    assert_eq!(
+        fs::read(logs.join("agent-0003-implementation.stderr.log")).expect("denial raw stderr log"),
+        Vec::<u8>::new()
+    );
+    assert_denial_log_inventory(&logs);
+    fs::remove_dir_all(logs).expect("remove denial logs");
+}
+
+fn assert_denial_log_inventory(logs: &Path) {
+    let filenames = fs::read_dir(logs)
+        .expect("read denial logs")
+        .map(|entry| {
+            entry
+                .expect("log entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        filenames,
+        [
+            "agent-0001-plan-author.response.json",
+            "agent-0001-plan-author.stderr.log",
+            "agent-0001-plan-author.stdout.jsonl",
+            "agent-0002-plan-review.response.json",
+            "agent-0002-plan-review.stderr.log",
+            "agent-0002-plan-review.stdout.jsonl",
+            "agent-0003-implementation.stderr.log",
+            "agent-0003-implementation.stdout.jsonl",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        "backends use only the existing raw stream and typed-response log files"
+    );
+}
+
+fn backend_display_name(backend: &str) -> &'static str {
+    match backend {
+        "claude" => "Claude",
+        "codex" => "Codex",
+        _ => panic!("unsupported fake backend {backend}"),
+    }
+}
+
+fn configure_fake_backend(fixture: &Fixture, backend: &str) -> PathBuf {
+    let tools = fixture.temporary.path().join("tools");
+    let responses = fixture.temporary.path().join("responses");
+    let executable = tools.join(backend);
+    write_backend_responses(&responses);
+    write_fake_backend(
+        backend,
+        &executable,
+        &fixture.prompts,
+        &fixture.agents,
+        &fixture.temporary.path().join("invocations.log"),
+        &responses,
+    );
+    write_profile(&fixture.root, &tools, &executable, backend);
+    executable
+}
+
+fn write_backend_responses(responses: &Path) {
+    for (name, value) in [
+        (
+            "plan-author",
+            json!({"protocol_version":1,"role":"plan_author","status":"ready_for_review"}),
+        ),
+        (
+            "plan-review",
+            json!({"protocol_version":1,"role":"plan_review","status":"no_issues","findings":[]}),
+        ),
+        (
+            "implementation",
+            json!({"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Fixture implementation."}),
+        ),
+        (
+            "review",
+            json!({"protocol_version":1,"role":"review","status":"no_issues","findings":[]}),
+        ),
+    ] {
+        let typed_response = value.to_string();
+        let encoded_response =
+            serde_json::to_string(&typed_response).expect("encode response string");
+        fs::write(responses.join(format!("backend-{name}")), encoded_response)
+            .expect("backend response file");
+    }
+}
+
+fn write_fake_backend(
+    backend: &str,
+    executable: &Path,
+    prompts: &Path,
+    agents: &Path,
+    invocations: &Path,
+    responses: &Path,
+) {
+    let code = match backend {
+        "claude" => {
+            r#"response=$(cat "$response_file")
+if [ "$deny" = 1 ]; then
+  printf '{"type":"result","subtype":"success","is_error":false,"result":%s,"permission_denials":[{"tool_name":"Bash","tool_use_id":"tool-1","tool_input":{}}]}\n' "$response"
+else
+  printf '{"type":"result","subtype":"success","is_error":false,"result":%s}\n' "$response"
+fi
+"#
+        }
+        "codex" => {
+            r#"if [ "$deny" = 1 ]; then
+  printf '%s\n' '{"type":"turn.started"}' '{"type":"item.completed","item":{"type":"command_execution","command":"printf denied","status":"declined"}}' '{"type":"turn.failed","error":{"message":"action declined"}}'
+else
+  response=$(cat "$response_file")
+  printf '%s\n' '{"type":"turn.started"}'
+  printf '{"type":"item.completed","item":{"type":"agent_message","text":%s}}\n' "$response"
+  printf '%s\n' '{"type":"turn.completed"}'
+fi
+"#
+        }
+        _ => panic!("unsupported fake backend {backend}"),
+    };
+    let script = format!(
+        r#"#!/bin/sh
+set -eu
+prompt=$(cat)
+printf '%s\n---\n' "$prompt" >> {}
+printf '%s|%s|%s\n' "$PWD" "${{HARNESS_SENTINEL-}}" "$*" >> {}
+for argument do
+  case "$argument" in
+    *'Selected spec path:'*|*'Create or revise selected plan only'*) exit 93 ;;
+  esac
+done
+id=$(printf '%s\n' "$prompt" | sed -n 's#^Selected spec path: specs/\([0-9][0-9]*\)\.md$#\1#p' | head -n 1)
+case "$prompt" in
+  *'Create or revise selected plan only'*) stage=plan-author; response_file={}; printf 'plan-author\n' >> {}; printf '# Authored plan\n' > ".spec-loop/plans/$id.md" ;;
+  *'Independently review plan against selected spec'*) stage=plan-review; response_file={}; printf 'plan-review\n' >> {} ;;
+  *'Implement only selected spec'*) stage=implementation; response_file={}; printf 'implementation:%s\n' "$id" >> {} ;;
+  *'Independently review current workspace'*) stage=review; response_file={}; printf 'review:%s\n' "$id" >> {} ;;
+  *) exit 94 ;;
+esac
+if [ "${{BACKEND_FAIL-}}" = "$stage" ]; then
+  printf '%s\n' '{{"type":"fixture_failure"}}'
+  printf '%s\n' 'fixture failure stderr' >&2
+  exit 7
+fi
+deny=0
+if [ "${{BACKEND_DENY-}}" = "$stage" ]; then deny=1; fi
+{}
+"#,
+        shell_quote(prompts),
+        shell_quote(invocations),
+        shell_quote(&responses.join("backend-plan-author")),
+        shell_quote(agents),
+        shell_quote(&responses.join("backend-plan-review")),
+        shell_quote(agents),
+        shell_quote(&responses.join("backend-implementation")),
+        shell_quote(agents),
+        shell_quote(&responses.join("backend-review")),
+        shell_quote(agents),
+        code,
+    );
+    write_executable(executable, &script);
+}
+
+fn backend_stream(backend: &str, response_name: &str, denial: bool) -> Vec<u8> {
+    let response = match response_name {
+        "plan-author" => json!({"protocol_version":1,"role":"plan_author","status":"ready_for_review"}),
+        "plan-review" => json!({"protocol_version":1,"role":"plan_review","status":"no_issues","findings":[]}),
+        "implementation" => json!({"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Fixture implementation."}),
+        "review" => json!({"protocol_version":1,"role":"review","status":"no_issues","findings":[]}),
+        _ => panic!("unknown fake response {response_name}"),
+    }
+    .to_string();
+    let encoded = serde_json::to_string(&response).expect("encode backend response");
+    match (backend, denial) {
+        ("claude", true) => format!(
+            "{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":{encoded},\"permission_denials\":[{{\"tool_name\":\"Bash\",\"tool_use_id\":\"tool-1\",\"tool_input\":{{}}}}]}}\n"
+        ),
+        ("claude", false) => format!(
+            "{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":{encoded}}}\n"
+        ),
+        ("codex", true) => concat!(
+            "{\"type\":\"turn.started\"}\n",
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"command\":\"printf denied\",\"status\":\"declined\"}}\n",
+            "{\"type\":\"turn.failed\",\"error\":{\"message\":\"action declined\"}}\n"
+        )
+        .to_owned(),
+        ("codex", false) => format!(
+            "{{\"type\":\"turn.started\"}}\n{{\"type\":\"item.completed\",\"item\":{{\"type\":\"agent_message\",\"text\":{encoded}}}}}\n{{\"type\":\"turn.completed\"}}\n"
+        ),
+        _ => panic!("unsupported fake backend {backend}"),
+    }
+    .into_bytes()
+}
+
+fn backend_failure_stream(backend: &str) -> Vec<u8> {
+    match backend {
+        "claude" | "codex" => b"{\"type\":\"fixture_failure\"}\n".to_vec(),
+        _ => panic!("unsupported fake backend {backend}"),
+    }
+}
+
+fn run_log_directory(output: &Output) -> PathBuf {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let path = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Run logs: "))
+        .expect("workflow run-log path");
+    PathBuf::from(path)
+}
+
 fn write_fake_pi(pi: &Path, prompts: &Path, agents: &Path, responses: &Path) {
     let script = format!(
         r#"#!/bin/sh
 set -eu
-prompt=''
-while [ "$#" -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac; done
+prompt=$(cat)
 printf '%s\n---\n' "$prompt" >> {}
 id=$(printf '%s\n' "$prompt" | sed -n 's#^Selected spec path: specs/\([0-9][0-9]*\)\.md$#\1#p' | head -n 1)
 case "$prompt" in
@@ -426,7 +859,9 @@ fn write_commands(tools: &Path, events: &Path) {
             &tools.join(name),
             &format!(
                 r#"#!/bin/sh
-printf '{name}|%s\n' "$PWD" >> {}
+input=$(cat)
+[ -z "$input" ] || exit 91
+printf '{name}|%s|stdin-eof\n' "$PWD" >> {}
 if [ "${{CHECK_MUTATE-}}" = spec ]; then printf 'mutated spec\n' > specs/001.md; fi
 if [ "${{CHECK_MUTATE-}}" = plan ]; then printf 'mutated plan\n' > .spec-loop/plans/001.md; fi
 [ "${{FAIL_CHECK-0}}" != 1 ]
@@ -440,7 +875,9 @@ if [ "${{CHECK_MUTATE-}}" = plan ]; then printf 'mutated plan\n' > .spec-loop/pl
             &tools.join(name),
             &format!(
                 r#"#!/bin/sh
-printf '{name}|%s\n' "$3" >> {}
+input=$(cat)
+[ -z "$input" ] || exit 92
+printf '{name}|stdin-eof\n' >> {}
 [ "${{FAIL_ACTION-0}}" != 1 ]
 "#,
                 shell_quote(events)
@@ -450,7 +887,7 @@ printf '{name}|%s\n' "$3" >> {}
     write_executable(&tools.join("context"), "#!/bin/sh\nexit 0\n");
 }
 
-fn write_profile(root: &Path, tools: &Path, pi: &Path) {
+fn write_profile(root: &Path, tools: &Path, executable: &Path, backend: &str) {
     let profile = format!(
         r"schema_version=3
 [specs]
@@ -462,7 +899,7 @@ selection='next'
 path_template='.spec-loop/plans/{{spec_id}}.md'
 max_passes=2
 [agent]
-backend='pi'
+backend={:?}
 executable={:?}
 [implementation]
 max_passes=2
@@ -481,7 +918,8 @@ argv=[{:?}, '{{spec_id}}']
 name='record finished spec'
 argv=[{:?}, '{{spec_id}}']
 ",
-        pi.to_string_lossy(),
+        backend,
+        executable.to_string_lossy(),
         tools.join("context").to_string_lossy(),
         tools.join("check-one").to_string_lossy(),
         tools.join("check-two").to_string_lossy(),
