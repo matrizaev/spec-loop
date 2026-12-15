@@ -68,6 +68,8 @@ Bare `--dry-run` validates and reports the currently eligible queue as a point-i
 
 The default backend is built-in OpenAI. Set non-empty `agent.model` and configure ChatGPT authorization before use. Select `agent.backend = "pi"`, `"claude"`, or `"codex"` to run Pi, Claude Code, or OpenAI Codex CLI. Their executable defaults are `pi`, `claude`, and `codex`; their model is optional and defaults to the harness's configured model.
 
+Subprocess backends accept `agent.extra_args`, an ordered array of additional CLI arguments. Each item is passed as one argv value without shell interpretation, after Spec Loop's model and thinking arguments. For Codex, extra arguments precede the final `-` stdin marker. For example, Codex approval configuration can be passed with `extra_args = ["--config", 'approval_policy="never"']`. This field is invalid for the built-in backend.
+
 Optional per-stage model and thinking settings override global values. Thinking levels are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. Built-in maps `off` to `none` and other values directly to reasoning effort. Pi passes all levels through as `--thinking`; Claude Code's `--effort` accepts `low`, `medium`, `high`, `xhigh`, and `max`; Codex maps `off` to `none` and passes `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` as `model_reasoning_effort`. A level unsupported by the selected backend is rejected during profile validation.
 
 Built-in-only options:

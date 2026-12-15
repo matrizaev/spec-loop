@@ -231,6 +231,10 @@ fn command_arguments_are_exact_and_config_is_one_argv_item() {
     let configured = AgentConfig {
         model: Some("o4-mini".to_owned()),
         thinking: Some(ThinkingLevel::Off),
+        extra_args: vec![
+            "--config".to_owned(),
+            "approval_policy=\"never\"".to_owned(),
+        ],
         ..AgentConfig::default()
     };
     assert_eq!(
@@ -243,6 +247,8 @@ fn command_arguments_are_exact_and_config_is_one_argv_item() {
             "o4-mini",
             "-c",
             "model_reasoning_effort=\"none\"",
+            "--config",
+            "approval_policy=\"never\"",
             "-"
         ]
     );

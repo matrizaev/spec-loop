@@ -699,6 +699,52 @@ fn explicit_subprocess_executable_overrides_backend_default() {
 }
 
 #[test]
+fn subprocess_extra_args_are_preserved_and_builtin_rejects_nonempty_args() {
+    for backend in ["pi", "claude", "codex"] {
+        let profile: Profile = toml::from_str(&format!(
+            "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = '{backend}'\nextra_args = ['--config', 'approval_policy=\"never\"', '']\n"
+        ))
+        .expect("parse subprocess extra arguments");
+        profile
+            .validate()
+            .expect("validate subprocess extra arguments");
+        assert_eq!(
+            profile.agent.extra_args,
+            ["--config", "approval_policy=\"never\"", ""]
+        );
+    }
+
+    let profile: Profile = toml::from_str(
+        "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = 'builtin'\nmodel = 'fixture-model'\nextra_args = ['--unexpected']\n",
+    )
+    .expect("parse built-in profile with extra arguments");
+    let error = profile
+        .validate()
+        .expect_err("reject extra arguments for built-in")
+        .to_string();
+    assert!(error.contains("agent.extra_args"));
+    assert!(error.contains("subprocess"));
+}
+
+#[test]
+fn extra_args_reject_nul_bytes() {
+    let mut profile: Profile = toml::from_str(
+        "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = 'codex'\nextra_args = ['valid']\n",
+    )
+    .expect("parse Codex profile");
+    profile
+        .agent
+        .extra_args
+        .push("invalid\0argument".to_owned());
+    let error = profile
+        .validate()
+        .expect_err("reject NUL in extra argument")
+        .to_string();
+    assert!(error.contains("agent.extra_args"));
+    assert!(error.contains("NUL"));
+}
+
+#[test]
 fn explicit_builtin_executable_remains_ignored() {
     let profile: Profile = toml::from_str(
         "schema_version = 3\n[specs]\nactive_globs = ['specs/*.md']\nid_regex = '(?P<id>.*)'\n[agent]\nbackend = 'builtin'\nmodel = 'fixture-model'\nexecutable = '/missing/ignored-agent'\n",

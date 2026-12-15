@@ -185,6 +185,15 @@ fn invocation_preserves_pi_resources_and_adds_only_protocol_arguments() {
         );
     }
     assert_eq!(args, ["--no-session", "--mode", "json"]);
+
+    let agent = AgentConfig {
+        extra_args: vec!["--no-approve".to_owned(), "--skill".to_owned()],
+        ..AgentConfig::default()
+    };
+    assert_eq!(
+        arguments(&agent, PromptRole::Implementation),
+        ["--no-session", "--mode", "json", "--no-approve", "--skill"]
+    );
 }
 
 #[test]

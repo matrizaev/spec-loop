@@ -105,6 +105,7 @@ fn arguments(agent: &AgentConfig, role: PromptRole) -> Result<Vec<String>> {
             })?;
         args.extend(["--effort".to_owned(), effort.to_owned()]);
     }
+    args.extend(agent.extra_args.iter().cloned());
     Ok(args)
 }
 
