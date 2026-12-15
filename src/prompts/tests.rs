@@ -120,15 +120,29 @@ review_clarification = ['role-instructions/review-clarification.md']
 
     let author = &prompts[0].1;
     assert!(author.contains("Create or revise selected plan only; do not implement."));
+    assert!(
+        author.contains("Never modify the selected specification or any other repository file.")
+    );
     for (role, prompt) in &prompts {
-        if matches!(
-            role,
-            PromptRole::PlanReview
-                | PromptRole::PlanAudit
-                | PromptRole::Review
-                | PromptRole::ReviewAudit
-        ) {
-            assert!(prompt.contains("Review and audit roles must not mutate repository files."));
+        assert!(
+            prompt.contains("The selected active specification is read-only for every role."),
+            "{role:?} must be told the spec is read-only"
+        );
+        assert!(
+            prompt.contains("for every other role the selected plan is read-only"),
+            "{role:?} must be told the plan is read-only outside plan authoring"
+        );
+        let read_only_role = !matches!(role, PromptRole::PlanAuthor | PromptRole::Implementation);
+        assert_eq!(
+            prompt.contains("This role is read-only: do not edit"),
+            read_only_role,
+            "{role:?} role-specific read-only instruction"
+        );
+        if read_only_role {
+            assert!(
+                prompt.contains("clarification roles are read-only: they must not create, modify, or delete any repository file, including the selected specification and plan"),
+                "{role:?} must be covered by the shared read-only role rule"
+            );
         }
         if matches!(role, PromptRole::PlanAudit | PromptRole::ReviewAudit) {
             assert!(prompt.contains("Do not add, remove, or rewrite findings."));
