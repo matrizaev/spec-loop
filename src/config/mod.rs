@@ -294,6 +294,8 @@ impl ThinkingLevel {
 pub struct AgentConfig {
     pub backend: AgentBackendKind,
     pub executable: Option<PathBuf>,
+    /// Additional argv items passed to subprocess backends.
+    pub extra_args: Vec<String>,
     pub model: Option<String>,
     pub thinking: Option<ThinkingLevel>,
     /// Optional user-provided built-in model context limit.
@@ -545,6 +547,11 @@ fn validate_agent_resources(agent: &AgentConfig) -> Result<()> {
 fn validate_backend_configuration(agent: &AgentConfig) -> Result<()> {
     match agent.backend {
         AgentBackendKind::Builtin => {
+            if !agent.extra_args.is_empty() {
+                return Err(SpecLoopError::Config(
+                    "agent.extra_args is only valid for subprocess backends".to_owned(),
+                ));
+            }
             if agent.model.as_deref().is_none_or(str::is_empty) {
                 return Err(SpecLoopError::Config(
                     "agent.model is required and must be non-empty when agent.backend = \"builtin\""
@@ -563,6 +570,15 @@ fn validate_backend_configuration(agent: &AgentConfig) -> Result<()> {
             }
         }
         AgentBackendKind::Pi | AgentBackendKind::Claude | AgentBackendKind::Codex => {
+            if agent
+                .extra_args
+                .iter()
+                .any(|argument| argument.contains('\0'))
+            {
+                return Err(SpecLoopError::Config(
+                    "agent.extra_args contains a NUL byte".to_owned(),
+                ));
+            }
             if agent.executable.as_ref().is_some_and(|executable| {
                 executable.as_os_str().is_empty() || executable.to_string_lossy().contains('\0')
             }) {

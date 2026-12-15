@@ -137,6 +137,10 @@ The top-level profile supports these sections and fields:
   - `backend`: `"builtin"` (the default), `"pi"`, `"claude"`, or `"codex"`.
   - `executable`: subprocess executable path/name; defaults to `"pi"`,
     `"claude"`, or `"codex"` for the selected backend.
+  - `extra_args`: ordered additional CLI arguments for subprocess backends,
+    passed without shell interpretation after Spec Loop's generated model and
+    thinking arguments. Codex inserts them before the final `-` prompt marker.
+    This field is invalid for the built-in backend.
   - `model` is required for built-in and optional for subprocess backends, where
     omission uses the harness's configured model.
   - `thinking` accepts `"off"`, `"minimal"`, `"low"`, `"medium"`, `"high"`,

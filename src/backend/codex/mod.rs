@@ -106,6 +106,7 @@ fn arguments(agent: &AgentConfig, role: PromptRole) -> Result<Vec<String>> {
             format!("model_reasoning_effort=\"{effort}\""),
         ]);
     }
+    args.extend(agent.extra_args.iter().cloned());
     args.push("-".to_owned());
     Ok(args)
 }

@@ -151,6 +151,7 @@ fn command_arguments_are_exact_and_never_contain_prompt() {
     let configured = AgentConfig {
         model: Some("sonnet".to_owned()),
         thinking: Some(ThinkingLevel::Xhigh),
+        extra_args: vec!["--dangerously-skip-permissions".to_owned()],
         ..AgentConfig::default()
     };
     assert_eq!(
@@ -164,7 +165,8 @@ fn command_arguments_are_exact_and_never_contain_prompt() {
             "--model",
             "sonnet",
             "--effort",
-            "xhigh"
+            "xhigh",
+            "--dangerously-skip-permissions"
         ]
     );
 }

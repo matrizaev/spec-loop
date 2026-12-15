@@ -86,6 +86,7 @@ fn arguments(agent: &AgentConfig, role: PromptRole) -> Vec<String> {
             thinking.provider_values().0.to_owned(),
         ]);
     }
+    args.extend(agent.extra_args.iter().cloned());
     args
 }
 
