@@ -233,6 +233,7 @@ fn plan_author_and_implementation_results_render_readably() {
     let implementation = ImplementationResponse {
         protocol_version: 1,
         role: "implementation".to_owned(),
+        completed_slices: 0,
         summary: "implemented typed output".to_owned(),
         result: Readiness::ReadyForReview,
     };
@@ -245,6 +246,7 @@ fn plan_author_and_implementation_results_render_readably() {
     let blocked_implementation = ImplementationResponse {
         protocol_version: 1,
         role: "implementation".to_owned(),
+        completed_slices: 0,
         summary: "work remains".to_owned(),
         result: Readiness::Blocked {
             reason: "needs an approved prerequisite".to_owned(),
@@ -427,6 +429,7 @@ fn concise_role_previews_truncate_and_verbose_does_not() {
     let response = ImplementationResponse {
         protocol_version: 1,
         role: "implementation".to_owned(),
+        completed_slices: 0,
         summary: "🦀".repeat(161),
         result: Readiness::ReadyForReview,
     };

@@ -62,7 +62,7 @@ fn implementation_role_retries_are_unlimited_when_implementation_max_passes_is_z
         ),
         blocker_response(
             PromptRole::Implementation,
-            json!({"status":"ready_for_review","summary":"Corrected response."}),
+            json!({"status":"ready_for_review","completed_slices":0,"summary":"Corrected response."}),
         ),
         blocker_response(
             PromptRole::Review,

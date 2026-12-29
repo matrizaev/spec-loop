@@ -33,6 +33,7 @@ fn implementation_response_requires_brief_single_line_summary() {
     let valid = serde_json::json!({
         "protocol_version": 1,
         "role": "implementation",
+        "completed_slices": 0,
         "summary": "Implemented requested changes and added regression coverage.",
         "status": "ready_for_review"
     })
@@ -42,6 +43,7 @@ fn implementation_response_requires_brief_single_line_summary() {
     let blocked = serde_json::json!({
         "protocol_version": 1,
         "role": "implementation",
+        "completed_slices": 0,
         "summary": "No changes made; required input unavailable.",
         "status": "blocked",
         "reason": "required input unavailable"
@@ -49,14 +51,14 @@ fn implementation_response_requires_brief_single_line_summary() {
     .to_string();
     assert!(super::parse::<ImplementationResponse>(&blocked, "implementation").is_ok());
 
-    let missing_summary =
-        r#"{"protocol_version":1,"role":"implementation","status":"ready_for_review"}"#;
+    let missing_summary = r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review"}"#;
     assert!(super::parse::<ImplementationResponse>(missing_summary, "implementation").is_err());
 
     for summary in ["  ", "first line\nsecond line", "contains \u{1b} escape"] {
         let response = serde_json::json!({
             "protocol_version": 1,
             "role": "implementation",
+            "completed_slices": 0,
             "summary": summary,
             "status": "ready_for_review"
         })
@@ -71,6 +73,7 @@ fn implementation_response_requires_brief_single_line_summary() {
     let response = serde_json::json!({
         "protocol_version": 1,
         "role": "implementation",
+        "completed_slices": 0,
         "summary": too_long,
         "status": "ready_for_review"
     })
@@ -83,6 +86,7 @@ fn field_shape_diagnostics_are_exact_and_deterministic() {
     let missing = serde_json::json!({
         "protocol_version": 1,
         "role": "implementation",
+        "completed_slices": 0,
         "status": "ready_for_review"
     })
     .to_string();
@@ -96,6 +100,7 @@ fn field_shape_diagnostics_are_exact_and_deterministic() {
     let unknown = serde_json::json!({
         "protocol_version": 1,
         "role": "implementation",
+        "completed_slices": 0,
         "summary": "Implemented the requested change.",
         "status": "ready_for_review",
         "unexpected_z": true
@@ -111,6 +116,7 @@ fn field_shape_diagnostics_are_exact_and_deterministic() {
     let combined = serde_json::json!({
         "protocol_version": 1,
         "role": "implementation",
+        "completed_slices": 0,
         "status": "ready_for_review",
         "unexpected_z": true,
         "unexpected_a": true
@@ -126,6 +132,7 @@ fn field_shape_diagnostics_are_exact_and_deterministic() {
     let unrecognized_status = serde_json::json!({
         "protocol_version": 1,
         "role": "implementation",
+        "completed_slices": 0,
         "status": "future_status",
         "unexpected": true
     })
@@ -158,10 +165,14 @@ fn field_shape_diagnostics_are_exact_and_deterministic() {
         error.to_string(),
         "agent response error: review response object at $.findings[0]: missing fields [\"requirement\"]; unknown fields [\"unexpected_a\", \"unexpected_z\"]"
     );
+}
 
+#[test]
+fn valid_root_and_nested_fields_are_accepted() {
     let valid_root = serde_json::json!({
         "protocol_version": 1,
         "role": "implementation",
+        "completed_slices": 0,
         "summary": "Implemented the requested change.",
         "status": "ready_for_review"
     })

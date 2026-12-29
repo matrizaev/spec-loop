@@ -264,7 +264,7 @@ fn builtin_workflow_reads_registry_from_selected_directory_before_network() {
     fs::create_dir_all(project.join(".spec-loop/plans")).expect("create plan directory");
     fs::write(
         project.join(".spec-loop/plans/001.md"),
-        "# Approved fixture plan\n",
+        "# Approved fixture plan\n## Slices\n### First\nImplement the fixture.\n",
     )
     .expect("write plan");
     fs::write(

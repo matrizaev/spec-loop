@@ -497,7 +497,7 @@ fn recovery_response_script(completed_marker: &Path, incomplete_marker: &Path) -
             &json!({"type": "response.output_item.done", "item": incomplete_call})
         )
     );
-    let final_text = r#"{"response":{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Completed after retry."}}"#;
+    let final_text = r#"{"response":{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Completed after retry."}}"#;
     let final_response = completed_sse(&json!({
         "type": "response.completed",
         "response": {

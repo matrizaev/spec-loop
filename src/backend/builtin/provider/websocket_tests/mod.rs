@@ -612,7 +612,7 @@ fn websocket_handshake_rejection_provider() -> (String, HttpFallbackServer) {
                         }
                     })
                 } else {
-                    let final_text = r#"{"response":{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Finished after HTTP fallback."}}"#;
+                    let final_text = r#"{"response":{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Finished after HTTP fallback."}}"#;
                     json!({
                         "type":"response.completed",
                         "response":{
@@ -791,7 +791,7 @@ fn websocket_reconnect_rejection_provider(
             let mut http = accept_fixture_http(&listener).await;
             let request = read_request_until(&mut http, Instant::now() + WATCHDOG)
                 .expect("read full-history recovery request");
-            let final_text = r#"{"response":{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Recovered after reconnect fallback."}}"#;
+            let final_text = r#"{"response":{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Recovered after reconnect fallback."}}"#;
             let reply = completed_sse(&json!({
                 "type":"response.completed",
                 "response":{
@@ -1133,7 +1133,7 @@ async fn serve_unsupported_continuation(
     let mut stream = accept_fixture_http(listener).await;
     let sticky_request = read_request_until(&mut stream, Instant::now() + WATCHDOG)
         .expect("read sticky HTTP request");
-    let final_text = r#"{"response":{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Finished after HTTP fallback."}}"#;
+    let final_text = r#"{"response":{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Finished after HTTP fallback."}}"#;
     let final_body = completed_sse(&json!({
         "type":"response.completed",
         "response": {
@@ -1386,7 +1386,7 @@ async fn serve_final_recovery_connection(
     send_response_event(socket, json!({"type":"codex.response.metadata"})).await;
     send_response_event(socket, json!({"type":"responsesapi.websocket_timing"})).await;
     send_started_events(socket, "resp_finished").await;
-    let final_text = r#"{"response":{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Recovered over WebSocket."}}"#;
+    let final_text = r#"{"response":{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Recovered over WebSocket."}}"#;
     send_response_event(
         socket,
         json!({

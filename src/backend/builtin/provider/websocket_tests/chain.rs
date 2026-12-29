@@ -176,7 +176,7 @@ fn websocket_compaction_provider(
                 super::accept_fixture_websocket(&listener).await;
             let next_create = super::receive_websocket_text(&mut next_socket).await;
             super::send_started_events(&mut next_socket, "resp_after_compaction").await;
-            let final_text = r#"{"response":{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Compacted WebSocket chain completed."}}"#;
+            let final_text = r#"{"response":{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Compacted WebSocket chain completed."}}"#;
             super::send_response_event(
                 &mut next_socket,
                 json!({
@@ -381,7 +381,7 @@ fn websocket_correction_provider(
                 .creates
                 .push(super::receive_websocket_text(&mut correction_socket).await);
             super::send_started_events(&mut correction_socket, "resp_ws_corrected").await;
-            let final_text = r#"{"response":{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Corrected WebSocket handoff."}}"#;
+            let final_text = r#"{"response":{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Corrected WebSocket handoff."}}"#;
             super::send_response_event(
                 &mut correction_socket,
                 json!({

@@ -8,7 +8,7 @@ use crate::cli::{Cli, WorkflowMode};
 use crate::config::Profile;
 use crate::discovery::{self, SpecCandidate};
 use crate::error::{Result, SpecLoopError, io_error};
-use crate::integrity::InputIntegrity;
+use crate::integrity::{InputIntegrity, PlanSlice};
 use crate::output::Output;
 use crate::paths::{self, expand_template};
 use crate::prompts::{self, PromptRole};
@@ -20,6 +20,8 @@ mod audits;
 #[cfg(all(test, unix))]
 mod blocker_tests;
 mod execution;
+#[cfg(all(test, unix))]
+mod slice_tests;
 #[cfg(test)]
 mod tests;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,6 +47,7 @@ struct WorkflowContext<'a> {
     role_usage: BTreeMap<(String, PromptRole), UsageSnapshot>,
     log_index: usize,
     integrity: InputIntegrity,
+    slice: Option<PlanSlice>,
     backend: Box<dyn AgentBackend>,
     output: Output,
 }
@@ -157,6 +160,7 @@ fn run_at(
         role_usage: BTreeMap::new(),
         log_index: 0,
         integrity: prepared.integrity,
+        slice: None,
         backend,
         output: Output::new(cli.color_mode(), cli.verbose()),
     };
@@ -508,6 +512,8 @@ fn archive_destination(
     Ok(Some(destination))
 }
 
+const SLICE_PLANNING_NOTE: &str = "Between slices, PlanAuthor replans the next slice and PlanReview reviews it before implementation.\n";
+
 fn print_dry_run(cli: &Cli, prepared: &PreparedRun, output: &Output) -> Result<()> {
     if let Some(queue) = &prepared.dry_run_queue {
         return print_autonomous_dry_run(prepared, queue, output);
@@ -524,6 +530,9 @@ fn print_dry_run(cli: &Cli, prepared: &PreparedRun, output: &Output) -> Result<(
         prepared.root.display(),
         prepared.files.plan_path.display()
     ))?;
+    if cli.workflow_mode()? == WorkflowMode::Implement {
+        output.stdout(SLICE_PLANNING_NOTE)?;
+    }
     if let Some(path) = &prepared.files.archive_path {
         output.stdout(&format!("Archive destination: {}\n", path.display()))?;
     }
@@ -594,12 +603,13 @@ fn print_autonomous_dry_run(
         prepared.profile.review.context.argv,
         prepared.root.display()
     ))?;
+    output.stdout(SLICE_PLANNING_NOTE)?;
     for (index, item) in queue.iter().enumerate() {
         let position = index + 1;
         let plan_action = if item.files.has_plan {
-            "exists; use the approved plan (skip PlanAuthor and PlanReview)"
+            "exists, use as approved on entry"
         } else {
-            "missing; run PlanAuthor and independent PlanReview"
+            "missing, run PlanAuthor and independent PlanReview"
         };
         output.stdout(&format!(
             "\nQueue position: {position} of {}\nSpec: {}\nSource: {}\nPlan: {} ({plan_action})\n",

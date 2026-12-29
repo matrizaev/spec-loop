@@ -32,12 +32,16 @@ impl Fixture {
         fs::create_dir_all(&tools).expect("create tools directory");
         fs::create_dir_all(&responses).expect("create response directory");
         fs::write(root.join("specs/001.md"), "# Spec one\n").expect("write spec");
-        fs::write(root.join(".spec-loop/plans/001.md"), "# Approved plan\n").expect("write plan");
+        fs::write(
+            root.join(".spec-loop/plans/001.md"),
+            "# Approved plan\n## Slices\n### First\nImplement the fixture.\n",
+        )
+        .expect("write plan");
         if multiple_specs {
             fs::write(root.join("specs/002.md"), "# Spec two\n").expect("write second spec");
             fs::write(
                 root.join(".spec-loop/plans/002.md"),
-                "# Approved plan two\n",
+                "# Approved plan two\n## Slices\n### First\nImplement the fixture.\n",
             )
             .expect("write second plan");
         }
@@ -159,14 +163,14 @@ impl Fixture {
         fs::write(
             &invalid_response,
             response(
-                r#"{"protocol_version":1,"role":"implementation","status":"ready_for_review","unexpected_z":true,"unexpected_a":true}"#,
+                r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","unexpected_z":true,"unexpected_a":true}"#,
             ),
         )
         .expect("write invalid implementation response");
         fs::write(
             &ready_response,
             response(
-                r#"{"protocol_version":1,"role":"implementation","summary":"Implemented the fixture change.","status":"ready_for_review"}"#,
+                r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"summary":"Implemented the fixture change.","status":"ready_for_review"}"#,
             ),
         )
         .expect("write corrected implementation response");
@@ -233,19 +237,19 @@ fn write_fake_responses(directory: &Path) {
     for (name, text) in [
         (
             "ready",
-            "{\"protocol_version\":1,\"role\":\"implementation\",\"summary\":\"Added requested implementation changes and regression coverage.\",\"status\":\"ready_for_review\"}",
+            "{\"protocol_version\":1,\"role\":\"implementation\",\"completed_slices\":0,\"summary\":\"Added requested implementation changes and regression coverage.\",\"status\":\"ready_for_review\"}",
         ),
         (
             "summary-first",
-            "{\"protocol_version\":1,\"role\":\"implementation\",\"summary\":\"Completed first repair pass: isolated the validation path.\",\"status\":\"ready_for_review\"}",
+            "{\"protocol_version\":1,\"role\":\"implementation\",\"completed_slices\":0,\"summary\":\"Completed first repair pass: isolated the validation path.\",\"status\":\"ready_for_review\"}",
         ),
         (
             "summary-second",
-            "{\"protocol_version\":1,\"role\":\"implementation\",\"summary\":\"Completed second repair pass: applied the audited correction.\",\"status\":\"ready_for_review\"}",
+            "{\"protocol_version\":1,\"role\":\"implementation\",\"completed_slices\":0,\"summary\":\"Completed second repair pass: applied the audited correction.\",\"status\":\"ready_for_review\"}",
         ),
         (
             "blocked",
-            "{\"protocol_version\":1,\"role\":\"implementation\",\"summary\":\"No changes made; required input unavailable.\",\"status\":\"blocked\",\"reason\":\"cannot proceed\"}",
+            "{\"protocol_version\":1,\"role\":\"implementation\",\"completed_slices\":0,\"summary\":\"No changes made; required input unavailable.\",\"status\":\"blocked\",\"reason\":\"cannot proceed\"}",
         ),
         (
             "review-clear",
@@ -313,7 +317,7 @@ fn write_fake_pi(
     temporary: &Path,
 ) {
     let script = format!(
-        "#!/bin/sh\nset -eu\nPROMPT=$(cat)\nprintf '%s\\n---\\n' \"$PROMPT\" >> {prompts}\ncase \"$PROMPT\" in\n  *'Create or revise selected plan only'*) printf 'plan-author\\n' >> {agent_events}; PLAN_PATH=$(printf '%s\\n' \"$PROMPT\" | sed -n 's/^Selected plan path: //p'); printf '# Authored plan\\n' > \"$PLAN_PATH\"; cat {plan_ready} ;;\n  *'Independently review plan against selected spec'*) printf 'plan-review\\n' >> {agent_events}; cat {plan_clear} ;;\n  *'Implement only selected spec'*) printf 'implementation:%s\\n' \"$PWD\" >> {agent_events}; printf 'implemented\\n' >> generated.txt; if [ \"${{MODE-}}\" = summary-repair ]; then count=0; [ ! -f {implementation_count} ] || count=$(cat {implementation_count}); count=$((count + 1)); printf '%s' \"$count\" > {implementation_count}; if [ \"$count\" -eq 1 ]; then cat {summary_first}; else cat {summary_second}; fi; elif [ \"${{MODE-}}\" = blocked ]; then cat {blocked}; else cat {ready}; fi ;;\n  *'Audit only supplied implementation-review findings'*) printf 'review-audit:%s\\n' \"$PWD\" >> {agent_events}; count=0; [ ! -f {audit_count} ] || count=$(cat {audit_count}); count=$((count + 1)); printf '%s' \"$count\" > {audit_count}; if [ \"${{MODE-}}\" = blocked ] || {{ [ \"${{MODE-}}\" = clarification-blocked ] && [ \"$count\" -gt 1 ]; }}; then cat {blocker_confirmed}; elif [ \"${{MODE-}}\" = audit-blocked ] || [ \"${{MODE-}}\" = review-context-blocked ]; then cat {audit_blocked}; elif {{ [ \"${{MODE-}}\" = clarify ] || [ \"${{MODE-}}\" = clarification-blocked ]; }} && [ \"$count\" -eq 1 ]; then cat {audit_unsupported}; elif [ \"${{MODE-}}\" = nonactionable ]; then cat {audit_supported_not_required}; else cat {audit_supported}; fi ;;\n  *'Provide citations only for requested implementation-review finding IDs'*) printf 'review-clarification:%s\\n' \"$PWD\" >> {agent_events}; if [ \"${{MODE-}}\" = clarification-blocked ]; then cat {clarification_blocked}; else cat {clarification}; fi ;;\n  *'Independently review current workspace'*) printf 'review:%s\\n' \"$PWD\" >> {agent_events}; if [ \"${{MODE-}}\" = review-context-blocked ]; then cat {review_blocked}; elif [ \"${{MODE-}}\" = finding-repair ] || [ \"${{MODE-}}\" = feedback-isolation ] || [ \"${{MODE-}}\" = review-issues-always ] || [ \"${{MODE-}}\" = clarify ] || [ \"${{MODE-}}\" = audit-blocked ] || [ \"${{MODE-}}\" = clarification-blocked ] || [ \"${{MODE-}}\" = nonactionable ] || [ \"${{MODE-}}\" = iterative-repair ] || [ \"${{MODE-}}\" = summary-repair ]; then count=0; [ ! -f {review_count} ] || count=$(cat {review_count}); count=$((count + 1)); printf '%s' \"$count\" > {review_count}; if [ \"$count\" -eq 1 ] || [ \"${{MODE-}}\" = review-issues-always ] || {{ [ \"${{MODE-}}\" = iterative-repair ] && [ \"$count\" -eq 2 ]; }}; then if [ \"${{MODE-}}\" = feedback-isolation ]; then cat {review_issues_sentinel}; else cat {review_issues}; fi; else cat {review_clear}; fi; elif [ \"${{MODE-}}\" = malformed-review-once ] || [ \"${{MODE-}}\" = malformed-review-always ]; then count=0; [ ! -f {review_count} ] || count=$(cat {review_count}); count=$((count + 1)); printf '%s' \"$count\" > {review_count}; if [ \"${{MODE-}}\" = malformed-review-always ] || [ \"$count\" -eq 1 ]; then cat {malformed}; else cat {review_clear}; fi; else cat {review_clear}; fi ;;\n  *) printf 'unexpected-role\\n' >> {agent_events}; exit 23 ;;\nesac\n",
+        "#!/bin/sh\nset -eu\nPROMPT=$(cat)\nprintf '%s\\n---\\n' \"$PROMPT\" >> {prompts}\ncase \"$PROMPT\" in\n  *'Create or revise selected plan only'*) printf 'plan-author\\n' >> {agent_events}; PLAN_PATH=$(printf '%s\\n' \"$PROMPT\" | sed -n 's/^Selected plan path: //p'); printf '# Authored plan\\n## Slices\\n### First\\nImplement the fixture.\\n' > \"$PLAN_PATH\"; cat {plan_ready} ;;\n  *'Independently review plan against selected spec'*) printf 'plan-review\\n' >> {agent_events}; cat {plan_clear} ;;\n  *'Implement only selected spec'*) printf 'implementation:%s\\n' \"$PWD\" >> {agent_events}; printf 'implemented\\n' >> generated.txt; if [ \"${{MODE-}}\" = summary-repair ]; then count=0; [ ! -f {implementation_count} ] || count=$(cat {implementation_count}); count=$((count + 1)); printf '%s' \"$count\" > {implementation_count}; if [ \"$count\" -eq 1 ]; then cat {summary_first}; else cat {summary_second}; fi; elif [ \"${{MODE-}}\" = blocked ]; then cat {blocked}; else cat {ready}; fi ;;\n  *'Audit only supplied implementation-review findings'*) printf 'review-audit:%s\\n' \"$PWD\" >> {agent_events}; count=0; [ ! -f {audit_count} ] || count=$(cat {audit_count}); count=$((count + 1)); printf '%s' \"$count\" > {audit_count}; if [ \"${{MODE-}}\" = blocked ] || {{ [ \"${{MODE-}}\" = clarification-blocked ] && [ \"$count\" -gt 1 ]; }}; then cat {blocker_confirmed}; elif [ \"${{MODE-}}\" = audit-blocked ] || [ \"${{MODE-}}\" = review-context-blocked ]; then cat {audit_blocked}; elif {{ [ \"${{MODE-}}\" = clarify ] || [ \"${{MODE-}}\" = clarification-blocked ]; }} && [ \"$count\" -eq 1 ]; then cat {audit_unsupported}; elif [ \"${{MODE-}}\" = nonactionable ]; then cat {audit_supported_not_required}; else cat {audit_supported}; fi ;;\n  *'Provide citations only for requested implementation-review finding IDs'*) printf 'review-clarification:%s\\n' \"$PWD\" >> {agent_events}; if [ \"${{MODE-}}\" = clarification-blocked ]; then cat {clarification_blocked}; else cat {clarification}; fi ;;\n  *'Independently review current workspace'*) printf 'review:%s\\n' \"$PWD\" >> {agent_events}; if [ \"${{MODE-}}\" = review-context-blocked ]; then cat {review_blocked}; elif [ \"${{MODE-}}\" = finding-repair ] || [ \"${{MODE-}}\" = feedback-isolation ] || [ \"${{MODE-}}\" = review-issues-always ] || [ \"${{MODE-}}\" = clarify ] || [ \"${{MODE-}}\" = audit-blocked ] || [ \"${{MODE-}}\" = clarification-blocked ] || [ \"${{MODE-}}\" = nonactionable ] || [ \"${{MODE-}}\" = iterative-repair ] || [ \"${{MODE-}}\" = summary-repair ]; then count=0; [ ! -f {review_count} ] || count=$(cat {review_count}); count=$((count + 1)); printf '%s' \"$count\" > {review_count}; if [ \"$count\" -eq 1 ] || [ \"${{MODE-}}\" = review-issues-always ] || {{ [ \"${{MODE-}}\" = iterative-repair ] && [ \"$count\" -eq 2 ]; }}; then if [ \"${{MODE-}}\" = feedback-isolation ]; then cat {review_issues_sentinel}; else cat {review_issues}; fi; else cat {review_clear}; fi; elif [ \"${{MODE-}}\" = malformed-review-once ] || [ \"${{MODE-}}\" = malformed-review-always ]; then count=0; [ ! -f {review_count} ] || count=$(cat {review_count}); count=$((count + 1)); printf '%s' \"$count\" > {review_count}; if [ \"${{MODE-}}\" = malformed-review-always ] || [ \"$count\" -eq 1 ]; then cat {malformed}; else cat {review_clear}; fi; else cat {review_clear}; fi ;;\n  *) printf 'unexpected-role\\n' >> {agent_events}; exit 23 ;;\nesac\n",
         prompts = shell_quote(prompts),
         agent_events = shell_quote(agent_events),
         plan_ready = shell_quote(&responses.join("plan-ready")),
@@ -357,7 +361,7 @@ fn non_auditor_script(origin: &'static str) -> Vec<(&'static str, serde_json::Va
     let ready = if planning {
         json!({"status":"ready_for_review"})
     } else {
-        json!({"status":"ready_for_review","summary":"Fixture implementation preserved."})
+        json!({"status":"ready_for_review","completed_slices":0,"summary":"Fixture implementation preserved."})
     };
     let approval = json!({"status":"no_issues","findings":[]});
     let mut prefix = Vec::new();
@@ -378,6 +382,7 @@ fn non_auditor_script(origin: &'static str) -> Vec<(&'static str, serde_json::Va
     let mut blocked =
         json!({"status":"blocked","reason":"No actionable gaps and no genuine external blocker."});
     if origin == "implementation" {
+        blocked["completed_slices"] = json!(0);
         blocked["summary"] = json!("Initial tool work preserved.");
     }
     prefix.extend([(origin,blocked), (auditor,json!({"status":"adjudicated","adjudication":{"outcome":"unsupported","rationale":"No missing prerequisite established.","evidence":"Original reason expressly denies genuine external blocker."}})), (origin,corrected)]);
@@ -638,6 +643,7 @@ fn configure_blocker_retry_agent(fixture: &Fixture, scope: BlockerReviewScope) {
     let responses = fixture.temporary.path().join("responses");
     let mut initial = json!({"protocol_version":1,"role":initial_role,"status":"ready_for_review"});
     if matches!(scope, BlockerReviewScope::Implementation) {
+        initial["completed_slices"] = json!(0);
         initial["summary"] = json!("Completed fixture implementation once.");
     }
     for (name, value) in [
@@ -1359,7 +1365,7 @@ fn typed_retry_feedback_preserves_handoff_context() {
         "implementation response object at $: missing fields [\"summary\"]; unknown fields [\"unexpected_a\", \"unexpected_z\"]"
     ));
     assert!(prompts.contains(
-        "Previous response:\n{\"protocol_version\":1,\"role\":\"implementation\",\"status\":\"ready_for_review\",\"unexpected_z\":true,\"unexpected_a\":true}"
+        "Previous response:\n{\"protocol_version\":1,\"role\":\"implementation\",\"completed_slices\":0,\"status\":\"ready_for_review\",\"unexpected_z\":true,\"unexpected_a\":true}"
     ));
     assert!(prompts.contains("--- Generated response schema ---"));
     assert!(prompts.contains(
@@ -1373,7 +1379,7 @@ fn typed_retry_feedback_preserves_handoff_context() {
     ));
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Implementation summary: Implemented the fixture change."));
-    let malformed = r#"{"protocol_version":1,"role":"implementation","status":"ready_for_review","unexpected_z":true,"unexpected_a":true}"#;
+    let malformed = r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","unexpected_z":true,"unexpected_a":true}"#;
     assert!(!stdout.contains(malformed));
     assert!(!String::from_utf8_lossy(&output.stderr).contains(malformed));
     let run_dir = stdout
@@ -1881,7 +1887,7 @@ fn autonomous_queue_rediscovers_new_lower_sorted_spec_after_completion() {
     write_executable(
         &finish,
         &format!(
-            "#!/bin/sh\nprintf 'finish|%s\\n' \"$3\" >> {}\nif [ \"$3\" = 001 ]; then printf '# Newly added spec\\n' > specs/000.md; printf '# Approved plan\\n' > .spec-loop/plans/000.md; fi\n",
+            "#!/bin/sh\nprintf 'finish|%s\\n' \"$3\" >> {}\nif [ \"$3\" = 001 ]; then printf '# Newly added spec\\n' > specs/000.md; printf '# Approved plan\\n## Slices\\n### First\\nImplement the fixture.\\n' > .spec-loop/plans/000.md; fi\n",
             shell_quote(&fixture.events)
         ),
     );
@@ -1912,7 +1918,7 @@ fn implementation_authors_missing_plan_before_implementation() {
     assert_success(&output);
     assert_eq!(
         fs::read_to_string(fixture.root.join(".spec-loop/plans/001.md")).expect("authored plan"),
-        "# Authored plan\n"
+        "# Authored plan\n## Slices\n### First\nImplement the fixture.\n"
     );
     assert_eq!(count_lines(&fixture.agent_events, "plan-author"), 1);
     assert_eq!(count_lines(&fixture.agent_events, "plan-review"), 1);
@@ -2015,7 +2021,7 @@ fn plan_only_creates_and_reviews_plan_without_lifecycle_actions() {
     assert_success(&output);
     assert_eq!(
         fs::read_to_string(fixture.root.join(".spec-loop/plans/001.md")).expect("new plan"),
-        "# Authored plan\n"
+        "# Authored plan\n## Slices\n### First\nImplement the fixture.\n"
     );
     assert_eq!(count_lines(&fixture.agent_events, "plan-author"), 1);
     assert_eq!(count_lines(&fixture.agent_events, "plan-review"), 1);

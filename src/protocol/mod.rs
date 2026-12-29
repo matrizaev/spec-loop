@@ -79,6 +79,8 @@ pub struct ImplementationResponse {
     /// Exact role identifier in response envelope.
     #[schemars(regex(pattern = "^implementation$"))]
     pub role: String,
+    /// Consecutive slices already complete on entry, zero on subsequent calls.
+    pub completed_slices: usize,
     /// Brief factual summary printed when workflow enters automated checks.
     #[schemars(length(min = 1, max = 500))]
     pub summary: String,

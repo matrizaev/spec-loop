@@ -379,11 +379,11 @@ fn assert_readiness_wire_parity() {
     assert_response_parity::<ImplementationResponse>(
         "implementation",
         &[
-            json!({"protocol_version": 1, "role": "implementation", "status": "ready_for_review", "summary": "Implemented requested behavior."}),
-            json!({"protocol_version": 1, "role": "implementation", "status": "blocked", "summary": "No changes made; required input unavailable.", "reason": "required input unavailable"}),
+            json!({"protocol_version": 1, "role": "implementation", "completed_slices": 0, "status": "ready_for_review", "summary": "Implemented requested behavior."}),
+            json!({"protocol_version": 1, "role": "implementation", "completed_slices": 0, "status": "blocked", "summary": "No changes made; required input unavailable.", "reason": "required input unavailable"}),
         ],
         &[
-            json!({"protocol_version": 1, "role": "implementation", "status": "ready_for_review", "summary": "", "extra": true}),
+            json!({"protocol_version": 1, "role": "implementation", "completed_slices": 0, "status": "ready_for_review", "summary": "", "extra": true}),
         ],
     );
 }

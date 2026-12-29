@@ -32,6 +32,7 @@ fn role_response(role: PromptRole, blocked: bool) -> Value {
         }
     }
     if role == PromptRole::Implementation {
+        response["completed_slices"] = json!(0);
         response["summary"] = json!("Fixture tool work preserved.");
     }
     response

@@ -33,7 +33,7 @@ fn autonomous_invocation_plans_missing_plan_then_completes_in_one_run() {
     );
     assert_eq!(
         fs::read_to_string(fixture.root.join(".spec-loop/plans/001.md")).expect("authored plan"),
-        "# Authored plan\n"
+        "# Authored plan\n## Slices\n### First\nImplement the fixture.\n"
     );
 }
 
@@ -139,7 +139,7 @@ fn autonomous_later_candidate_check_executable_fails_before_implementation() {
     fs::write(fixture.root.join("specs/003.md"), "# Spec three\n").expect("write third spec");
     fs::write(
         fixture.root.join(".spec-loop/plans/003.md"),
-        "# Approved plan three\n",
+        "# Approved plan three\n## Slices\n### First\nImplement the fixture.\n",
     )
     .expect("write third plan");
     let tools = fixture.root.join("tools");
@@ -230,6 +230,6 @@ fn explicit_review_continue_reviews_only_initial_spec_then_implements_later_spec
     assert_eq!(count_lines(&fixture.agent_events, "plan-review"), 1);
     assert_eq!(
         fs::read_to_string(fixture.root.join(".spec-loop/plans/002.md")).expect("authored plan"),
-        "# Authored plan\n"
+        "# Authored plan\n## Slices\n### First\nImplement the fixture.\n"
     );
 }

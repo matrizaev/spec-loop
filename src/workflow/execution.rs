@@ -16,7 +16,7 @@ use crate::commands::{self, ProcessTermination, status_success};
 use crate::config::{ActionConfig, CheckConfig};
 use crate::discovery::{self, SpecCandidate};
 use crate::error::{Result, SpecLoopError, io_error};
-use crate::integrity::InputIntegrity;
+use crate::integrity::{InputIntegrity, PlanSlice};
 use crate::output::Output;
 use crate::prompts::PromptRole;
 use crate::protocol::{
@@ -187,6 +187,69 @@ fn review_plan(
     )
 }
 
+fn replan_slice(
+    context: &mut WorkflowContext<'_>,
+    candidate: &SpecCandidate,
+    plan_path: &Path,
+    index: usize,
+) -> Result<()> {
+    let slice = context
+        .integrity
+        .slice(context.root, index, &candidate.id)?;
+    context.output.stage(&format!(
+        "Stage: replan slice {}/{} for spec {}",
+        slice.number, slice.total, candidate.id
+    ))?;
+    context.slice = Some(slice);
+    run_plan_loop(context, candidate, plan_path)?;
+    context.integrity.verify(context.root)
+}
+
+fn implementation_pass(
+    context: &mut WorkflowContext<'_>,
+    candidate: &SpecCandidate,
+    plan_path: &Path,
+    feedback: Option<&str>,
+    total: usize,
+) -> Result<ImplementationResponse> {
+    let starting = feedback.is_none()
+        && context
+            .slice
+            .as_ref()
+            .is_some_and(|slice| slice.number == 1);
+    if let Some(slice) = &context.slice {
+        context.output.stage(&format!(
+            "Stage: implement slice {}/{} for spec {}",
+            slice.number, total, candidate.id
+        ))?;
+    }
+    super::agents::call_typed_validated::<ImplementationResponse>(
+        context,
+        AgentRequest {
+            candidate,
+            role: PromptRole::Implementation,
+            plan_path: Some(plan_path),
+            feedback,
+            validation_feedback: None,
+            checks: "",
+            implementation_summary: None,
+        },
+        |response| {
+            let limit = if starting && matches!(response.result, Readiness::ReadyForReview) {
+                total
+            } else {
+                0
+            };
+            if response.completed_slices > limit {
+                return Err(SpecLoopError::Agent(format!(
+                    "completed_slices must be between 0 and {limit} for this pass"
+                )));
+            }
+            Ok(())
+        },
+    )
+}
+
 pub(super) fn run_implementation_workflow(
     context: &mut WorkflowContext<'_>,
     candidate: &SpecCandidate,
@@ -194,27 +257,29 @@ pub(super) fn run_implementation_workflow(
     archive_path: Option<&Path>,
     mut entry: ImplementationEntry,
 ) -> Result<()> {
+    let first = context.integrity.slice(context.root, 0, &candidate.id)?;
+    let total = first.total;
+    context.slice = (entry == ImplementationEntry::Implement).then_some(first);
     let mut feedback: Option<String> = None;
     loop {
         let implementation_summary = match entry.take_for_pass() {
             ImplementationEntry::Implement => {
-                let response = super::agents::call_typed::<ImplementationResponse>(
-                    context,
-                    AgentRequest {
-                        candidate,
-                        role: PromptRole::Implementation,
-                        plan_path: Some(plan_path),
-                        feedback: feedback.as_deref(),
-                        validation_feedback: None,
-                        checks: "",
-                        implementation_summary: None,
-                    },
-                )?;
+                let response =
+                    implementation_pass(context, candidate, plan_path, feedback.as_deref(), total)?;
                 match response.result {
                     Readiness::Blocked { reason } => {
                         return Err(super::agents::role_blocked("implementation", &reason));
                     }
-                    Readiness::ReadyForReview => Some(response.summary),
+                    Readiness::ReadyForReview => {
+                        if response.completed_slices == total {
+                            // A workspace report still requires checks and independent full review.
+                            context.slice = None;
+                        } else if response.completed_slices > 0 {
+                            replan_slice(context, candidate, plan_path, response.completed_slices)?;
+                            continue;
+                        }
+                        Some(response.summary)
+                    }
                 }
             }
             ImplementationEntry::ResumeReview => None,
@@ -253,10 +318,20 @@ pub(super) fn run_implementation_workflow(
             implementation_summary.as_deref(),
         )? {
             ReviewDisposition::Approved => {
-                complete_spec(context, candidate, plan_path, archive_path)?;
-                return Ok(());
+                if let Some(slice) = context.slice.take()
+                    && !slice.is_last()
+                {
+                    replan_slice(context, candidate, plan_path, slice.number)?;
+                    feedback = None;
+                    continue;
+                }
+                return complete_spec(context, candidate, plan_path, archive_path);
             }
             ReviewDisposition::Repair(reason) => {
+                // The last review covers the integrated result. Repair it with the plan locked.
+                if context.slice.as_ref().is_some_and(PlanSlice::is_last) {
+                    context.slice = None;
+                }
                 feedback = Some(reason);
             }
         }

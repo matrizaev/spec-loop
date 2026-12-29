@@ -40,7 +40,7 @@ impl Fixture {
             .expect("spec file");
             fs::write(
                 root.join(format!(".spec-loop/plans/{id}.md")),
-                "# Approved plan\n",
+                "# Approved plan\n## Slices\n### First\nImplement the fixture.\n",
             )
             .expect("plan file");
         }
@@ -81,7 +81,7 @@ fn bare_missing_plan_is_planned_reviewed_then_implemented_in_one_run() {
     success(&output);
     assert_eq!(
         fs::read_to_string(fixture.root.join(".spec-loop/plans/001.md")).expect("new plan"),
-        "# Authored plan\n"
+        "# Authored plan\n## Slices\n### First\nImplement the fixture.\n"
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Pi command argv:"));
@@ -262,17 +262,20 @@ fn autonomous_dry_run_reports_complete_queue_without_side_effects() {
 
     success(&output);
     let stdout = String::from_utf8_lossy(&output.stdout);
+    let note = "Between slices, PlanAuthor replans the next slice and PlanReview reviews it";
+    assert!(stdout.contains(note));
+    let selected = fixture.run(&["--spec", "001", "--dry-run"], &[]);
+    success(&selected);
+    assert!(String::from_utf8_lossy(&selected.stdout).contains(note));
     assert!(stdout.contains("Dry run — autonomous queue snapshot"));
     assert!(stdout.contains("Maximum calls per plan role: 2 (0 means unlimited)"));
     assert!(stdout.contains("Maximum calls per implementation role: 2 (0 means unlimited)"));
     assert!(!stdout.contains("Maximum calls per role"));
     assert!(stdout.contains("Queue position: 1 of 2\nSpec: 001\nSource: specs/001.md"));
     assert!(stdout.contains("Queue position: 2 of 2\nSpec: 002\nSource: specs/002.md"));
+    assert!(stdout.contains("Plan: .spec-loop/plans/001.md (exists, use as approved on entry)"));
     assert!(stdout.contains(
-        "Plan: .spec-loop/plans/001.md (exists; use the approved plan (skip PlanAuthor and PlanReview))"
-    ));
-    assert!(stdout.contains(
-        "Plan: .spec-loop/plans/002.md (missing; run PlanAuthor and independent PlanReview)"
+        "Plan: .spec-loop/plans/002.md (missing, run PlanAuthor and independent PlanReview)"
     ));
     assert_eq!(stdout.matches("Archive destination: disabled").count(), 2);
     assert_eq!(stdout.matches("Check \"first\"").count(), 2);
@@ -394,7 +397,7 @@ fn assert_successful_backend_stages(backend: &str, fixture: &Fixture, output: &O
     }
     assert_eq!(
         fs::read_to_string(fixture.root.join(".spec-loop/plans/001.md")).expect("authored plan"),
-        "# Authored plan\n"
+        "# Authored plan\n## Slices\n### First\nImplement the fixture.\n"
     );
     assert_eq!(
         fs::read_to_string(&fixture.agents)
@@ -640,7 +643,7 @@ fn write_backend_responses(responses: &Path) {
         ),
         (
             "implementation",
-            json!({"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Fixture implementation."}),
+            json!({"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Fixture implementation."}),
         ),
         (
             "review",
@@ -699,7 +702,7 @@ for argument do
 done
 id=$(printf '%s\n' "$prompt" | sed -n 's#^Selected spec path: specs/\([0-9][0-9]*\)\.md$#\1#p' | head -n 1)
 case "$prompt" in
-  *'Create or revise selected plan only'*) stage=plan-author; response_file={}; printf 'plan-author\n' >> {}; printf '# Authored plan\n' > ".spec-loop/plans/$id.md" ;;
+  *'Create or revise selected plan only'*) stage=plan-author; response_file={}; printf 'plan-author\n' >> {}; printf '# Authored plan\n## Slices\n### First\nImplement the fixture.\n' > ".spec-loop/plans/$id.md" ;;
   *'Independently review plan against selected spec'*) stage=plan-review; response_file={}; printf 'plan-review\n' >> {} ;;
   *'Implement only selected spec'*) stage=implementation; response_file={}; printf 'implementation:%s\n' "$id" >> {} ;;
   *'Independently review current workspace'*) stage=review; response_file={}; printf 'review:%s\n' "$id" >> {} ;;
@@ -733,7 +736,7 @@ fn backend_stream(backend: &str, response_name: &str, denial: bool) -> Vec<u8> {
     let response = match response_name {
         "plan-author" => json!({"protocol_version":1,"role":"plan_author","status":"ready_for_review"}),
         "plan-review" => json!({"protocol_version":1,"role":"plan_review","status":"no_issues","findings":[]}),
-        "implementation" => json!({"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Fixture implementation."}),
+        "implementation" => json!({"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Fixture implementation."}),
         "review" => json!({"protocol_version":1,"role":"review","status":"no_issues","findings":[]}),
         _ => panic!("unknown fake response {response_name}"),
     }
@@ -784,7 +787,7 @@ prompt=$(cat)
 printf '%s\n---\n' "$prompt" >> {}
 id=$(printf '%s\n' "$prompt" | sed -n 's#^Selected spec path: specs/\([0-9][0-9]*\)\.md$#\1#p' | head -n 1)
 case "$prompt" in
-  *'Create or revise selected plan only'*) printf 'plan-author\n' >> {}; if [ "${{PLAN_FAIL-0}}" = 1 ]; then cat {}; else printf '# Authored plan\n' > ".spec-loop/plans/$id.md"; cat {}; fi ;;
+  *'Create or revise selected plan only'*) printf 'plan-author\n' >> {}; if [ "${{PLAN_FAIL-0}}" = 1 ]; then cat {}; else printf '# Authored plan\n## Slices\n### First\nImplement the fixture.\n' > ".spec-loop/plans/$id.md"; cat {}; fi ;;
   *'Independently review plan against selected spec'*) printf 'plan-review\n' >> {}; cat {} ;;
   *'Implement only selected spec'*) printf 'implementation:%s\n' "$id" >> {}; if [ "${{IMPL_FAIL-0}}" = 1 ]; then cat {}; else cat {}; fi ;;
   *'Audit only supplied implementation-review findings'*) printf 'audit:%s\n' "$id" >> {}; if [ "${{REVIEW_FAIL-0}}" = 1 ]; then cat {}; else cat {}; fi ;;
@@ -825,7 +828,7 @@ fn write_responses(responses: &Path) {
         ),
         (
             "implementation-ready",
-            json!({"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Fixture implementation."}),
+            json!({"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Fixture implementation."}),
         ),
         (
             "review-clear",
@@ -952,4 +955,73 @@ fn success(output: &Output) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn focused_plan_revision_reuses_delivered_work_before_second_implementation() {
+    let fixture = Fixture::new(1);
+    let plan = fixture.root.join(".spec-loop/plans/001.md");
+    let initial = "## Slices\n### A\nImplement helper\n### B\nCreate helper\n";
+    fs::write(&plan, initial).unwrap();
+    let responses = fixture.temporary.path().join("responses");
+    write_executable(
+        &fixture.temporary.path().join("tools/fake-pi"),
+        &format!(
+            r#"#!/bin/sh
+set -eu
+prompt=$(cat)
+plan=.spec-loop/plans/001.md
+case "$prompt" in
+  *'Implement only selected spec'*'Assigned slice 1/2'*)
+    printf 'Reuse helper\n' > helper
+    role=implementation-ready ;;
+  *'Create or revise selected plan only'*'Assigned slice 2/2'*)
+    sed '/Create helper/d' "$plan" > revised
+    cat helper >> revised
+    cat revised > "$plan"
+    role=plan-ready ;;
+  *'Independently review plan against selected spec'*'Assigned slice 2/2'*)
+    grep -q 'Reuse helper' "$plan"
+    role=plan-clear ;;
+  *'Implement only selected spec'*'Assigned slice 2/2'*)
+    grep -q 'Reuse helper' "$plan"
+    role=implementation-ready ;;
+  *'Independently review current workspace'*) role=review-clear ;;
+  *) exit 23 ;;
+esac
+printf '%s\n' "$role" >> {}
+cat {}/"$role"
+"#,
+            shell_quote(&fixture.agents),
+            shell_quote(&responses)
+        ),
+    );
+    let output = fixture.run(&[], &[]);
+    success(&output);
+    assert_eq!(
+        fs::read_to_string(&plan).unwrap(),
+        initial.replace("Create", "Reuse")
+    );
+    assert_eq!(
+        fs::read_to_string(&fixture.agents).unwrap(),
+        "implementation-ready\nreview-clear\nplan-ready\nplan-clear\nimplementation-ready\nreview-clear\n"
+    );
+    let events = fs::read_to_string(&fixture.events).unwrap();
+    assert_eq!(events.matches("check-one|").count(), 2);
+    assert_eq!(events.matches("finish|").count(), 1);
+}
+
+#[test]
+fn unusable_plan_requires_explicit_revision_without_running_implementation() {
+    let fixture = Fixture::new(1);
+    let plan = fixture.root.join(".spec-loop/plans/001.md");
+    let original = "## Slices\n```\n### Example\nbody\n```\n";
+    fs::write(&plan, original).unwrap();
+    let output = fixture.run(&["--spec", "001"], &[]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--plan --spec 001"));
+    assert_eq!(fs::read_to_string(&plan).unwrap(), original);
+    assert!(!fixture.agents.exists());
+    assert!(!fixture.events.exists());
+    success(&fixture.run(&["--plan", "--spec", "001"], &[]));
 }
