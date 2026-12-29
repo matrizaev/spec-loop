@@ -95,3 +95,55 @@ fn relocated_spec_must_keep_same_content() {
         .relocate_spec(temporary.path(), Path::new("archive/001.md"))
         .expect("verify archived spec hash");
 }
+
+const PLAN: &str =
+    "# Plan\r\n## Slices\r\n### A\r\none\r\n### B\r\ntwo\r\n### C\r\nthree\r\n## Shared\r\nkeep";
+
+#[test]
+fn only_next_body_can_change_and_the_revised_plan_is_protected() {
+    let (dir, _) = fixture(true, false);
+    let root = dir.path();
+    let path = Path::new("plans/001.md");
+    fs::write(root.join(path), PLAN).unwrap();
+    let mut guard = InputIntegrity::capture(root, Path::new("specs/001.md"), path, false).unwrap();
+    let slice = guard.slice(root, 1, "001").unwrap();
+    assert_eq!(slice.heading, "B");
+    assert_eq!(slice.total, 3);
+    let revised = PLAN.replace(
+        "two",
+        "#### Details\n````rust\n### example\n```\n## ignored\n````\n~~~\n### ignored\n~~~\nuse A",
+    );
+    fs::write(root.join(path), &revised).unwrap();
+    guard.slice_author_finished(root, &slice, "001").unwrap();
+    guard.verify(root).unwrap();
+    for change in [
+        PLAN.replace("one", "changed"),
+        PLAN.replace("three", "changed"),
+        PLAN.replace("keep", "changed"),
+        PLAN.replace("### B", "### other"),
+        PLAN.replace("two", "two\n### added\nnew"),
+        PLAN.replace("two", "```"),
+        PLAN.replace("### C", "#### C"),
+        PLAN.replace("### B\r\ntwo\r\n", ""),
+        PLAN.replace(
+            "### A\r\none\r\n### B\r\ntwo",
+            "### B\r\ntwo\r\n### A\r\none",
+        ),
+    ] {
+        fs::write(root.join(path), &change).unwrap();
+        assert!(
+            guard.slice_author_finished(root, &slice, "001").is_err(),
+            "{change}"
+        );
+        assert_eq!(fs::read_to_string(root.join(path)).unwrap(), change);
+    }
+    fs::write(root.join(path), &revised).unwrap();
+    guard
+        .verify(root)
+        .expect("rejected changes never replace the baseline");
+    fs::write(root.join(path), PLAN).unwrap();
+    assert!(guard.agent_finished(root, false).is_err());
+    fs::rename(root.join(path), root.join("moved.md")).unwrap();
+    assert!(guard.slice_author_finished(root, &slice, "001").is_err());
+    assert!(guard.verify(root).is_err());
+}

@@ -3,8 +3,10 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+pub use self::slices::PlanSlice;
 use crate::error::{Result, SpecLoopError, io_error};
 
+mod slices;
 #[cfg(test)]
 mod tests;
 #[derive(Clone)]
@@ -48,6 +50,47 @@ impl InputIntegrity {
     /// Verifies only the selected plan after finish actions may update the selected spec.
     pub fn verify_plan(&self, root: &Path) -> Result<()> {
         self.selected_plan.verify(root)
+    }
+
+    /// Select a slice only from the plan protected by the current digest.
+    pub fn slice(&self, root: &Path, index: usize, id: &str) -> Result<PlanSlice> {
+        let text = self.read_plan(root)?;
+        if self.selected_plan.digest != Some(Sha256::digest(text.as_bytes()).into()) {
+            return Err(SpecLoopError::Workflow(format!(
+                "protected selected plan content changed during workflow: {}; changes preserved",
+                self.selected_plan.path.display()
+            )));
+        }
+        let number = index
+            .checked_add(1)
+            .ok_or_else(|| SpecLoopError::Workflow("slice number overflow".to_owned()))?;
+        PlanSlice::read(&text, number, &self.selected_plan.path, id)
+    }
+
+    fn read_plan(&self, root: &Path) -> Result<String> {
+        let path = root.join(&self.selected_plan.path);
+        fs::read_to_string(&path).map_err(|source| io_error("read selected plan", path, source))
+    }
+
+    /// Only the focused plan author may refresh the digest, using the exact bytes checked here.
+    pub fn slice_author_finished(
+        &mut self,
+        root: &Path,
+        slice: &PlanSlice,
+        id: &str,
+    ) -> Result<()> {
+        self.selected_spec.verify(root)?;
+        let text = self.read_plan(root)?;
+        let revised = PlanSlice::read(&text, slice.number, &self.selected_plan.path, id)?;
+        if revised != *slice {
+            return Err(SpecLoopError::Workflow(format!(
+                "protected plan content outside slice {} changed in {}; changes preserved",
+                slice.number,
+                self.selected_plan.path.display()
+            )));
+        }
+        self.selected_plan.digest = Some(Sha256::digest(text.as_bytes()).into());
+        Ok(())
     }
 
     pub fn agent_finished(&mut self, root: &Path, is_plan_author: bool) -> Result<()> {

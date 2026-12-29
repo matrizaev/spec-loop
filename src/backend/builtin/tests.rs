@@ -142,7 +142,7 @@ fn multiple_tool_turns_and_blocked_handoff_preserve_role_usage_without_replay() 
             2,
         )
     };
-    let blocked_text = r#"{"protocol_version":1,"role":"implementation","status":"blocked","summary":"No changes made; required input unavailable.","reason":"required input unavailable"}"#;
+    let blocked_text = r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"blocked","summary":"No changes made; required input unavailable.","reason":"required input unavailable"}"#;
     let responses = [
         completed_sse(&tool_response("first", &commands[0])),
         completed_sse(&tool_response("second", &commands[1])),
@@ -528,7 +528,7 @@ fn builtin_backend_accepts_typed_responses_for_every_role_from_fake_provider() {
         ),
         (
             PromptRole::Implementation,
-            json!({"protocol_version": 1, "role": "implementation", "status": "ready_for_review", "summary": "Fixture implementation response."}),
+            json!({"protocol_version": 1, "role": "implementation","completed_slices":0, "status": "ready_for_review", "summary": "Fixture implementation response."}),
         ),
         (
             PromptRole::Review,
@@ -873,7 +873,7 @@ fn omitted_call_limit_allows_more_than_fifty_shell_calls() {
         "type": "response.completed",
         "response": {"status": "completed", "output": calls}
     });
-    let final_text = r#"{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Completed 51 shell calls"}"#;
+    let final_text = r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Completed 51 shell calls"}"#;
     let final_response = json!({
         "type": "response.completed",
         "response": {
@@ -991,7 +991,7 @@ fn configured_shell_call_limit_resets_for_each_role() {
         (
             PromptRole::Implementation,
             "i",
-            r#"{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Implementation complete"}"#,
+            r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Implementation complete"}"#,
         ),
         (
             PromptRole::Review,
@@ -1110,7 +1110,7 @@ fn token_refresh_responses() -> [String; 2] {
                 "type": "message",
                 "content": [{
                     "type": "output_text",
-                    "text": r#"{"response":{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Refreshed request completed."}}"#
+                    "text": r#"{"response":{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Refreshed request completed."}}"#
                 }]
             }]
         }
@@ -1165,7 +1165,7 @@ fn resolves_access_token_again_after_shell_tool_before_followup_request() {
 
     assert_eq!(
         result.response,
-        r#"{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Refreshed request completed."}"#
+        r#"{"completed_slices":0,"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Refreshed request completed."}"#
     );
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     assert_eq!(
@@ -1297,7 +1297,7 @@ fn transient_followup_retry_reuses_completed_shell_tool_result() {
                 "type": "message",
                 "content": [{
                     "type": "output_text",
-                    "text": r#"{"response":{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Retried follow-up without replay."}}"#
+                    "text": r#"{"response":{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Retried follow-up without replay."}}"#
                 }]
             }]
         }
@@ -1400,7 +1400,7 @@ fn start_malformed_typed_response_provider(command: &str) -> (String, ProviderSe
             "type": "message",
             "content": [{
                 "type": "output_text",
-                "text": r#"{"response":{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Corrected handoff only."}}"#
+                "text": r#"{"response":{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Corrected handoff only."}}"#
             }]
         }]),
         12,
@@ -1585,7 +1585,7 @@ fn final_implementation_response() -> Value {
             "type": "message",
             "content": [{
                 "type": "output_text",
-                "text": r#"{"response":{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Compacted continuation completed."}}"#
+                "text": r#"{"response":{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Compacted continuation completed."}}"#
             }]
         }]),
         4,
@@ -2036,7 +2036,7 @@ fn compaction_is_not_attempted_when_disabled_or_after_final_generation() {
                 "type": "message",
                 "content": [{
                     "type": "output_text",
-                    "text": r#"{"response":{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Final response."}}"#
+                    "text": r#"{"response":{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Final response."}}"#
                 }]
             }]),
             900,

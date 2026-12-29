@@ -30,16 +30,21 @@ flowchart TD
     found -->|No| empty[Report no eligible specs; succeed]
     empty --> done
     found -->|Yes| hasPlan{Existing plan?}
-    hasPlan -->|Yes| implement[Implement with existing plan]
+    hasPlan -->|Yes| implement[Implement current slice]
     hasPlan -->|No| author[Author and independently review missing plan]
     author --> planReady{Plan approved and on disk?}
     planReady -->|No| author
     planReady -->|Yes| implement
     implement --> checks[Run configured checks]
-    checks --> review[Review implementation; repair as configured]
-    review --> approved{Approved?}
-    approved -->|No| implement
-    approved -->|Yes| complete[Archive and run configured completion actions]
+    checks -->|Failed| implement
+    checks -->|Passed| review[Review slice and earlier behavior. Include full spec on last slice]
+    review -->|Repair| implement
+    review -->|Approved| more{Another slice?}
+    more -->|Yes| replan[Replan next slice using actual changes]
+    replan --> planReview[Independently review next slice plan]
+    planReview -->|Repair| replan
+    planReview -->|Approved| implement
+    more -->|No| complete[Archive and run configured completion actions]
     complete --> rediscover[Record completed ID and rediscover live queue]
     rediscover --> select
 
@@ -58,7 +63,13 @@ flowchart TD
     oneComplete -->|Yes| select
 ```
 
-Use `--spec ID` to start the normal implementation lifecycle at one eligible spec. It uses an existing plan or creates and independently approves a missing plan. Without `--continue`, only that spec is processed; with `--continue`, successful completion continues through later eligible specs. `--continue` is redundant for the bare autonomous default. An existing plan is treated as approved and is not revised automatically.
+Use `--spec ID` to start the normal implementation lifecycle at one eligible spec. It uses an existing plan or creates and independently approves a missing plan. Without `--continue`, only that spec is processed; with `--continue`, successful completion continues through later eligible specs. `--continue` is redundant for the bare autonomous default. An existing plan is treated as approved on entry, even if planning was interrupted. Use `--plan --spec ID` to review or fix it before implementation.
+
+Plans should extend the project's existing behavior with the smallest complete change. Reviewers report unjustified scope expansion for audit and repair. Each `###` heading under `## Slices` identifies one slice in order. If the plan lacks usable slices, revise it with `--plan --spec ID`.
+
+The first implementer inspects the workspace and reports how many consecutive slices are already complete in the required `completed_slices` response field. Subsequent implementation calls and blocked responses use zero. With no completed work it implements the first slice. Otherwise Spec Loop replans the first incomplete slice, or runs checks and full review if all are complete. Each invocation starts from the current files.
+
+Checks and review cover one slice at a time, including regressions in earlier work. Once a slice passes, PlanAuthor can revise only the next slice’s body in place. Independent plan review and any repairs finish before implementation continues. The last review covers the entire spec before completion.
 
 `--plan --spec ID` is the explicit plan-only/revision operation; it does not start implementation. `--review --spec ID` requires an existing plan and starts with checks and review rather than implementation; if findings need repair, the existing repair workflow may invoke implementation. With `--review --spec ID --continue`, only the initial entry is review-first; later specs use the normal existing-plan-or-create-missing-plan implementation lifecycle.
 
@@ -83,7 +94,7 @@ Built-in-only options:
 
 `plan.max_passes` in `[plan]` limits PlanAuthor, PlanReview, PlanAudit, and PlanClarification. `implementation.max_passes` in `[implementation]` limits Implementation, Review, ReviewAudit, and ReviewClarification. Both fields are optional non-negative integers; an omitted value or `0` means unlimited.
 
-Each role has its own call count per spec. Every agent attempt counts, including transport retries, validation-correction retries, and blocker-resume re-invocations. When a role reaches its limit, the workflow stops before another call and preserves changes. Resume plan roles with `--plan --spec ID`, Implementation with `--spec ID`, and review roles with `--review --spec ID`.
+Each role has its own call count per spec, shared across all slices and their repairs. Every agent attempt counts, including transport retries, validation-correction retries, and blocker-resume re-invocations. When a role reaches its limit, the workflow stops before another call and preserves changes. Use `--plan --spec ID` for plan roles. Use `--spec ID` for implementation or an intermediate slice review so the remaining slices stay in order. Use `--review --spec ID` for final or standalone whole-spec review.
 
 `completion.max_passes` and the `[completion]` table have been removed. Profiles containing `[completion]` are rejected before any agent or configured command runs; remove that table and set `plan.max_passes` and `implementation.max_passes` instead.
 

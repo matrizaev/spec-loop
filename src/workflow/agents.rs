@@ -7,6 +7,7 @@ use super::{AgentRequest, WorkflowContext};
 use crate::backend::{self, AgentResponse, BackendFailure, UsageSnapshot};
 use crate::config::{AgentBackendKind, AgentStage};
 use crate::error::{Result, SpecLoopError};
+use crate::integrity::PlanSlice;
 use crate::output::TypedResult;
 use crate::prompts::{self, PromptContext, PromptRole};
 use crate::protocol::{self, ResponseFields};
@@ -190,15 +191,12 @@ fn begin_agent_attempt(
         ),
     };
     if limit > 0 && *attempts >= limit {
-        let resume = match role {
-            PromptRole::PlanAuthor
-            | PromptRole::PlanReview
-            | PromptRole::PlanAudit
-            | PromptRole::PlanClarification => format!("--plan --spec {spec_id}"),
-            PromptRole::Implementation => format!("--spec {spec_id}"),
-            PromptRole::Review | PromptRole::ReviewAudit | PromptRole::ReviewClarification => {
+        let resume = match role.agent_stage() {
+            AgentStage::Planning => format!("--plan --spec {spec_id}"),
+            AgentStage::Review if context.slice.as_ref().is_none_or(PlanSlice::is_last) => {
                 format!("--review --spec {spec_id}")
             }
+            AgentStage::Implementation | AgentStage::Review => format!("--spec {spec_id}"),
         };
         return Err(SpecLoopError::Workflow(format!(
             "{role:?} reached profile {field} limit ({limit}); changes preserved. Increase {field} and resume with `{resume}`."
@@ -216,6 +214,7 @@ fn build_role_prompt(context: &WorkflowContext<'_>, request: AgentRequest<'_>) -
         context.profile,
         PromptContext {
             role: request.role,
+            slice: context.slice.as_ref(),
             spec_id: &request.candidate.id,
             spec_path: &request.candidate.path,
             plan_path: request.plan_path,
@@ -320,9 +319,17 @@ fn invoke_and_log_agent(
             }
         }
     };
-    context
-        .integrity
-        .agent_finished(context.root, role == PromptRole::PlanAuthor)?;
+    if role == PromptRole::PlanAuthor
+        && let Some(slice) = &context.slice
+    {
+        context
+            .integrity
+            .slice_author_finished(context.root, slice, spec_id)?;
+    } else {
+        context
+            .integrity
+            .agent_finished(context.root, role == PromptRole::PlanAuthor)?;
+    }
     Ok(outcome)
 }
 

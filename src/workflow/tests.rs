@@ -128,13 +128,13 @@ impl ScopedUsageBackend {
             };
         let response = match (role, correction, malformed_first_response) {
             (PromptRole::Implementation, true, _) => {
-                r#"{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Corrected fixture response."}"#
+                r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Corrected fixture response."}"#
             }
             (PromptRole::Implementation, false, true) => {
-                r#"{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"invalid","extra":true}"#
+                r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"invalid","extra":true}"#
             }
             (PromptRole::Implementation, false, false) => {
-                r#"{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Fixture implementation."}"#
+                r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Fixture implementation."}"#
             }
             (PromptRole::Review, false, _) => {
                 r#"{"protocol_version":1,"role":"review","status":"no_issues","findings":[]}"#
@@ -234,11 +234,11 @@ impl AgentBackend for CorrectionContinuationBackend {
         };
         let (response, continuation) = match role {
             PromptRole::Implementation if first_implementation_call && !correcting => (
-                r#"{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"invalid","extra":true}"#,
+                r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"invalid","extra":true}"#,
                 Some(BackendContinuation::new(17_u8)),
             ),
             PromptRole::Implementation => (
-                r#"{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Corrected response."}"#,
+                r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Corrected response."}"#,
                 None,
             ),
             PromptRole::Review => (
@@ -288,13 +288,15 @@ impl AgentBackend for FatalToolLimitBackend {
     }
 }
 
-fn builtin_workflow_fixture() -> (TempDir, PathBuf) {
+const FIXTURE_PLAN: &str = "## Slices\n### First\nImplement the fixture.\n";
+
+pub(super) fn builtin_workflow_fixture() -> (TempDir, PathBuf) {
     let temporary = TempDir::new().expect("create workflow project");
     let root = temporary.path().join("project");
     fs::create_dir_all(root.join("specs")).expect("create specs directory");
     fs::create_dir_all(root.join(".spec-loop/plans")).expect("create plans directory");
     fs::write(root.join("specs/001.md"), "# Selected specification\n").expect("write spec");
-    fs::write(root.join(".spec-loop/plans/001.md"), "# Approved plan\n").expect("write plan");
+    fs::write(root.join(".spec-loop/plans/001.md"), FIXTURE_PLAN).expect("write plan");
     fs::write(
         root.join(".spec-loop.toml"),
         r"schema_version = 3
@@ -392,7 +394,7 @@ pub(super) fn blocker_initial(reviewer: PromptRole) -> (PromptRole, String) {
     } else {
         blocker_response(
             PromptRole::Implementation,
-            json!({"status":"ready_for_review","summary":"Preserved fixture work."}),
+            json!({"status":"ready_for_review","completed_slices":0,"summary":"Preserved fixture work."}),
         )
     }
 }
@@ -722,7 +724,7 @@ impl AgentBackend for InterruptingAuditBackend {
 fn interrupted_autonomous_workflow_does_not_select_later_spec() {
     let (_temporary, root) = builtin_workflow_fixture();
     fs::write(root.join("specs/002.md"), "# Second specification\n").expect("write second spec");
-    fs::write(root.join(".spec-loop/plans/002.md"), "# Second plan\n").expect("write second plan");
+    fs::write(root.join(".spec-loop/plans/002.md"), FIXTURE_PLAN).expect("write second plan");
     let cli = crate::cli::Cli::try_parse_from(["spec-loop"]).expect("bare autonomous CLI");
     let observed = Arc::new(Mutex::new(Vec::new()));
     let backend = InterruptOnLaterSpecBackend {
@@ -731,7 +733,7 @@ fn interrupted_autonomous_workflow_does_not_select_later_spec() {
                 [
                     blocker_response(
                         PromptRole::Implementation,
-                        json!({"status":"ready_for_review","summary":"Completed first spec."}),
+                        json!({"status":"ready_for_review","completed_slices":0,"summary":"Completed first spec."}),
                     ),
                     blocker_response(
                         PromptRole::Review,
@@ -806,7 +808,7 @@ fn interruption_during_blocker_audit_preserves_files_and_prior_check_effects() {
             );
             assert_eq!(
                 fs::read_to_string(root.join(".spec-loop/plans/001.md")).expect("plan"),
-                "# Approved plan\n"
+                FIXTURE_PLAN
             );
             for marker in ["archive/001.md", "success-ran", "finish-ran"] {
                 assert!(!root.join(marker).exists());
@@ -949,11 +951,7 @@ fn workflow_usage_isolated_by_spec_and_role_across_correction_continuation() {
         "# Second selected specification\n",
     )
     .expect("write second spec");
-    fs::write(
-        root.join(".spec-loop/plans/002.md"),
-        "# Second approved plan\n",
-    )
-    .expect("write second plan");
+    fs::write(root.join(".spec-loop/plans/002.md"), FIXTURE_PLAN).expect("write second plan");
     let cli = crate::cli::Cli::try_parse_from(["spec-loop", "--continue", "--spec", "001"])
         .expect("parse continue workflow arguments");
     let baselines = Arc::new(Mutex::new(Vec::new()));
@@ -1038,11 +1036,11 @@ fn builtin_workflow_retries_typed_response_preserves_prompt_and_writes_logs() {
             vec![
                 (
                     PromptRole::Implementation,
-                    r#"{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"invalid","extra":true}"#.to_owned(),
+                    r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"invalid","extra":true}"#.to_owned(),
                 ),
                 (
                     PromptRole::Implementation,
-                    r#"{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Implemented the requested change."}"#.to_owned(),
+                    r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Implemented the requested change."}"#.to_owned(),
                 ),
                 (
                     PromptRole::Review,
@@ -1118,7 +1116,7 @@ fn builtin_workflow_routes_every_role_through_fake_backend() {
             vec![
                 (
                     PromptRole::Implementation,
-                    r#"{"protocol_version":1,"role":"implementation","status":"ready_for_review","summary":"Workflow fixture implementation."}"#.to_owned(),
+                    r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"ready_for_review","summary":"Workflow fixture implementation."}"#.to_owned(),
                 ),
                 (
                     PromptRole::Review,
@@ -1260,7 +1258,7 @@ fn builtin_workflow_blocked_response_stops_before_review() {
             false,
             vec![(
                 PromptRole::Implementation,
-                r#"{"protocol_version":1,"role":"implementation","status":"blocked","summary":"No changes made; required input unavailable.","reason":"required external approval unavailable"}"#.to_owned(),
+                r#"{"protocol_version":1,"role":"implementation","completed_slices":0,"status":"blocked","summary":"No changes made; required input unavailable.","reason":"required external approval unavailable"}"#.to_owned(),
             ), adjudication_response(PromptRole::ReviewAudit, "confirmed")],
             Arc::clone(&observed),
             &mut observed_run_dir,
@@ -1444,7 +1442,7 @@ fn role_blocker_script(origin: PromptRole) -> (bool, RoleScript, RoleScript) {
         if planning {
             json!({"status":"ready_for_review"})
         } else {
-            json!({"status":"ready_for_review","summary":"Fixture work completed."})
+            json!({"status":"ready_for_review","completed_slices":0,"summary":"Fixture work completed."})
         },
     );
     let approval = blocker_response(reviewer, json!({"status":"no_issues","findings":[]}));
@@ -1522,6 +1520,7 @@ fn exercise_role_blocker(backend: &str, origin: PromptRole, outcome: &str) {
                     "Required external approval unavailable despite available tools."
                 } else {"No actionable gaps and no genuine external blocker."}});
     if origin == PromptRole::Implementation {
+        blocked["completed_slices"] = json!(0);
         blocked["summary"] = json!("Prior work preserved.");
     }
     let original = blocker_response(origin, blocked);
@@ -1799,6 +1798,7 @@ fn exercise_native_context(backend: &str, origin: PromptRole, interrupt_audit: b
     let mut blocked =
         json!({"status":"blocked","reason":"No actionable gaps and no genuine external blocker."});
     if origin == PromptRole::Implementation {
+        blocked["completed_slices"] = json!(0);
         blocked["summary"] = json!("Initial work preserved.");
     }
     let responses = vec![
@@ -1818,6 +1818,7 @@ fn exercise_native_context(backend: &str, origin: PromptRole, interrupt_audit: b
         role_usage: std::collections::BTreeMap::new(),
         log_index: 0,
         integrity: prepared.integrity,
+        slice: None,
         backend: Box::new(NativeContextBackend {
             inner: FakeBuiltinBackend {
                 responses: Mutex::new(responses.into()),

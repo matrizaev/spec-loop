@@ -176,7 +176,7 @@ fn transform_keyword(
             let retain = match (value_type, format) {
                 // Schemars emits these Rust integer formats; preserve numeric bounds in the schema
                 // and rely on canonical local deserialization for the unsigned Rust range.
-                (Some("integer"), "uint32" | "uint64") => false,
+                (Some("integer"), "uint" | "uint32" | "uint64") => false,
                 (
                     Some("string"),
                     "date-time" | "time" | "date" | "duration" | "email" | "hostname" | "ipv4"

@@ -37,6 +37,27 @@ fn existing_role_schema_contracts_match_frozen_pre_change_baseline() {
             contract::<ImplementationClarificationResponse>(),
         ),
     ] {
+        if role == "implementation" {
+            // The starting position is the sole addition to both existing statuses.
+            for pointer in ["/canonical/oneOf", "/provider/properties/response/anyOf"] {
+                for branch in actual
+                    .pointer_mut(pointer)
+                    .and_then(Value::as_array_mut)
+                    .expect("implementation statuses")
+                {
+                    let count = branch["properties"]
+                        .as_object_mut()
+                        .expect("properties")
+                        .remove("completed_slices")
+                        .expect("slice count");
+                    assert_eq!(count["type"], "integer");
+                    assert_eq!(count["minimum"], 0);
+                    let fields = branch["required"].as_array_mut().expect("fields");
+                    assert!(fields.iter().any(|key| key == "completed_slices"));
+                    fields.retain(|key| key != "completed_slices");
+                }
+            }
+        }
         if matches!(role, "plan_audit" | "review_audit") {
             for (kind, pointer) in [
                 ("canonical", "/oneOf"),
