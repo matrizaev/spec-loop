@@ -110,7 +110,21 @@ fn each_successor_gets_focused_planning_and_approval_before_implementation() {
     .expect("complete three slices");
     let calls = Arc::try_unwrap(observed).unwrap().into_inner().unwrap();
     assert_eq!(calls.len(), 16);
-    for (index, (_, prompt)) in calls.iter().enumerate() {
+    for (index, (role, prompt)) in calls.iter().enumerate() {
+        let planning = matches!(
+            role,
+            PromptRole::PlanAuthor | PromptRole::PlanReview | PromptRole::PlanAudit
+        );
+        for instruction in [
+            "before the next level 1, 2 or 3 heading",
+            "Keep shared research and baseline sections byte-for-byte unchanged",
+        ] {
+            assert_eq!(
+                prompt.contains(instruction),
+                planning,
+                "call {index}: {instruction}"
+            );
+        }
         let number = match index {
             0..=1 => 1,
             2..=11 => 2,

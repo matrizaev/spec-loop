@@ -325,6 +325,7 @@ fn plan_roles_require_research_complete_executable_handoffs() {
         author
             .contains("the exact read-only search commands or procedure used and observed results")
     );
+    assert!(author.contains("A straightforward constraint needs only a brief statement"));
     assert!(author.contains("complete list of every place where it applies"));
     assert!(author.contains("a completeness check that implementers and reviewers can rerun"));
     assert!(author.contains("which slices cover each place"));
@@ -391,6 +392,7 @@ fn plan_roles_require_research_complete_executable_handoffs() {
     assert!(reviewer.contains(
         "all violating locations of that rule in one finding, with evidence for each location"
     ));
+    assert!(reviewer.contains("Accept a brief statement for a straightforward constraint"));
     assert!(reviewer.contains("rerun or check its recorded search procedure"));
     assert!(reviewer.contains("Report every anchored gap you find, not a sample"));
     assert!(reviewer.contains(
@@ -400,6 +402,15 @@ fn plan_roles_require_research_complete_executable_handoffs() {
     let plan_audit = build(PromptRole::PlanAudit);
     assert!(plan_audit.contains("state the general rule it instantiates in the rationale"));
     assert!(plan_audit.contains("when that rule applies beyond the cited location"));
+    assert!(plan_audit.contains(
+        "an unnecessary inventory, search procedure, completeness check or slice mapping as `supported` and `not_required`"
+    ));
+    for prompt in [&author, &reviewer, &plan_audit] {
+        assert!(
+            prompt
+                .contains("when correctness depends on covering a specific set of affected places")
+        );
+    }
     assert!(plan_audit.contains("Do not add, remove, or rewrite findings."));
 
     let implementation = build(PromptRole::Implementation);
@@ -469,7 +480,21 @@ fn plan_convergence_guidance_is_scoped_to_plan_roles() {
     }
     assert!(reviewer.contains("the plan expands scope without justification"));
     assert!(auditor.contains("mark a finding to remove it `supported` and `required`"));
+    let author_scope = "reassess the combined cost of all slices and repairs";
+    let review_scope = "assess the accumulated design across slices";
+    let audit_scope = "which required behavior would fail if the expansion were omitted";
+    assert!(author.contains(author_scope));
+    assert!(author.contains("Keep the rule within the evidenced input domain"));
+    assert!(reviewer.contains(review_scope));
+    assert!(reviewer.contains("report the excess as an issue"));
+    assert!(auditor.contains(audit_scope));
+    assert!(auditor.contains(
+        "a plan-created obligation needs the expansion, classify the true observation as `supported` and `not_required`"
+    ));
     let excluded_guidance = [
+        author_scope,
+        review_scope,
+        audit_scope,
         "Every authored plan must contain these required sections",
         "Input-domain invariant:",
         "Keep the domain as narrow as that evidence allows",
